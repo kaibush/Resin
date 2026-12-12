@@ -102,7 +102,9 @@ func NewServerWithAddress(
 		authed.Handle("DELETE /api/v1/platforms/{id}/leases/{account}", HandleDeleteLease(cp))
 		authed.Handle("GET /api/v1/platforms/{id}/ip-load", HandleIPLoad(cp))
 		authed.Handle("GET /api/v1/platforms/{id}/ip-history", HandleIPHistory(cp))
+		authed.Handle("PATCH /api/v1/platforms/{id}/ip-history", HandleUpdateIPHistory(cp))
 		authed.Handle("DELETE /api/v1/platforms/{id}/ip-history", HandleResetIPHistory(cp))
+		authed.Handle("POST /api/v1/platforms/{id}/actions/release-ip-leases", HandleReleaseIPLeases(cp))
 
 		// Subscriptions.
 		authed.Handle("GET /api/v1/subscriptions", HandleListSubscriptions(cp))

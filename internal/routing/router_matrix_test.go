@@ -230,6 +230,7 @@ func TestRandomRoute_SingleNodeTrustsViewWithoutPoolValidation(t *testing.T) {
 		[]string{"cloudflare.com"},
 		10*time.Minute,
 		false,
+		nil,
 	)
 	if err != nil {
 		t.Fatalf("randomRoute failed: %v", err)

@@ -119,6 +119,8 @@ func (c *LeaseCleaner) sweepPlatformState(platID string, state *PlatformRoutingS
 		if !ok {
 			return
 		}
+		gate := &c.router.leaseMaintenance[c.router.leaseShard(account)]
+		gate.RLock()
 		state.Leases.Compute(account, func(current Lease, loaded bool) (Lease, xsync.ComputeOp) {
 			if !loaded || current.ExpiryNs >= nowNs {
 				return current, xsync.CancelOp
@@ -147,5 +149,6 @@ func (c *LeaseCleaner) sweepPlatformState(platID string, state *PlatformRoutingS
 			}
 			return current, xsync.DeleteOp
 		})
+		gate.RUnlock()
 	}
 }

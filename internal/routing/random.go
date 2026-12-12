@@ -34,6 +34,7 @@ func randomRoute(
 	authorities []string,
 	p2cWindow time.Duration,
 	balanceStickyIP bool,
+	unavailableIPs map[netip.Addr]bool,
 ) (node.Hash, error) {
 	view := plat.View()
 	size := view.Size()
@@ -54,11 +55,22 @@ func randomRoute(
 				load = stats.historyLoad
 			}
 		}
-		return leastLoadedIPRoute(view, stats, pool, rng, plat, targetDomain, authorities, p2cWindow, maxAccountsPerIP, load)
+		return leastLoadedIPRoute(view, stats, pool, rng, plat, targetDomain, authorities, p2cWindow, maxAccountsPerIP, load, unavailableIPs)
 	}
 
-	pick := func() (node.Hash, bool) {
-		return view.RandomPick(rng)
+	pick := func() (node.Hash, bool) { return view.RandomPick(rng) }
+	if len(unavailableIPs) > 0 {
+		var eligible []node.Hash
+		for ip, nodes := range stats.candidateNodes(view, pool) {
+			if !unavailableIPs[ip] {
+				eligible = append(eligible, nodes...)
+			}
+		}
+		size = len(eligible)
+		if size == 0 {
+			return node.Zero, ErrNoAvailableNodes
+		}
+		pick = func() (node.Hash, bool) { return eligible[rng.IntN(size)], true }
 	}
 
 	// Pick 1st candidate.
@@ -122,6 +134,7 @@ func leastLoadedIPRoute(
 	p2cWindow time.Duration,
 	maxAccountsPerIP int64,
 	loadForIP func(netip.Addr) int64,
+	unavailableIPs map[netip.Addr]bool,
 ) (node.Hash, error) {
 	byIP := stats.candidateNodes(view, pool)
 	if len(byIP) == 0 {
@@ -133,6 +146,9 @@ func leastLoadedIPRoute(
 	var belowIP, overallIP netip.Addr
 	belowTies, overallTies := 0, 0
 	for ip := range byIP {
+		if unavailableIPs[ip] {
+			continue
+		}
 		load := loadForIP(ip)
 		if load < 0 {
 			load = 0
@@ -166,6 +182,9 @@ func leastLoadedIPRoute(
 		// A soft ceiling never blocks a healthy proxy pool. Once every unique IP
 		// has reached its ceiling, continue on the least-loaded IP.
 		selectedIP = overallIP
+	}
+	if !selectedIP.IsValid() {
+		return node.Zero, ErrNoAvailableNodes
 	}
 	nodes := byIP[selectedIP]
 	return bestNodeWithinIP(nodes, plat, stats, pool, targetDomain, authorities, p2cWindow, rng), nil

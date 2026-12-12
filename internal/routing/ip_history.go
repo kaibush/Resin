@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Resinat/Resin/internal/model"
@@ -38,12 +39,13 @@ func (h *ipHistory) accounts(ip netip.Addr) *xsync.Map[[sha256.Size]byte, struct
 }
 
 func (h *ipHistory) contains(key ipHistoryKey) bool {
-	accounts, ok := h.entries.Load(key.IP)
-	if !ok {
-		return false
-	}
 	digest, valid := decodeHistoryDigest(key.AccountHash)
-	if !valid {
+	return valid && h.hasAccount(key.IP, digest)
+}
+
+func (h *ipHistory) hasAccount(ip netip.Addr, digest [sha256.Size]byte) bool {
+	accounts, ok := h.entries.Load(ip.Unmap())
+	if !ok {
 		return false
 	}
 	_, ok = accounts.Load(digest)
@@ -158,6 +160,23 @@ func (r *Router) SeedIPHistory(leases []model.Lease) error {
 
 func (r *Router) HistoricalIPCount(ip netip.Addr) int64 { return r.ipHistory.counts.Get(ip) }
 
+func (h *ipHistory) recordedAccounts(ip netip.Addr) int64 {
+	if accounts, ok := h.entries.Load(ip.Unmap()); ok {
+		return int64(accounts.Size())
+	}
+	return 0
+}
+
+func (h *ipHistory) setCount(ip netip.Addr, value int64) {
+	count, _ := h.counts.counts.LoadOrStore(ip.Unmap(), new(atomic.Int64))
+	count.Store(value)
+}
+
+// RestoreIPHistoryAdjustment applies the saved offset to the actual distinct markers.
+func (r *Router) RestoreIPHistoryAdjustment(ip netip.Addr, offset int64) {
+	r.ipHistory.setCount(ip, r.ipHistory.recordedAccounts(ip)+offset)
+}
+
 // ResetIPHistory explicitly clears this exit across platforms. Lease cleanup,
 // disabling governance and removing a node never call this method.
 func (r *Router) ResetIPHistory(ip netip.Addr) error {
@@ -169,16 +188,21 @@ func (r *Router) ResetIPHistory(ip netip.Addr) error {
 			return err
 		}
 	}
-	r.ipHistory.entries.Delete(ip)
-	if count, ok := r.ipHistory.counts.counts.Load(ip); ok {
+	r.ipHistory.clearCounts(ip)
+	return nil
+}
+
+func (h *ipHistory) clearCounts(ip netip.Addr) {
+	h.entries.Delete(ip)
+	if count, ok := h.counts.counts.Load(ip); ok {
 		count.Store(0)
 	}
-	return nil
 }
 
 type IPHistoryLoad struct {
 	EgressIP           string `json:"egress_ip"`
 	HistoricalAccounts int64  `json:"historical_accounts"`
+	RecordedAccounts   int64  `json:"recorded_accounts"`
 	ActiveAccounts     int64  `json:"active_accounts"`
 	NodeCount          int    `json:"node_count"`
 }
@@ -194,7 +218,10 @@ func (r *Router) SnapshotIPHistory(platformID string) ([]IPHistoryLoad, error) {
 	byIP := state.IPLoadStats.candidateNodes(plat.View(), r.pool)
 	entries := make([]IPHistoryLoad, 0, len(byIP))
 	for ip, nodes := range byIP {
-		entries = append(entries, IPHistoryLoad{ip.String(), r.HistoricalIPCount(ip), r.LeaseIPCount(ip), len(nodes)})
+		entries = append(entries, IPHistoryLoad{
+			EgressIP: ip.String(), HistoricalAccounts: r.HistoricalIPCount(ip),
+			RecordedAccounts: r.ipHistory.recordedAccounts(ip), ActiveAccounts: r.LeaseIPCount(ip), NodeCount: len(nodes),
+		})
 	}
 	return entries, nil
 }

@@ -77,10 +77,13 @@ export type SortOrder = "asc" | "desc";
 export type PlatformIPHistory = {
   egress_ip: string;
   historical_accounts: number;
+  recorded_accounts: number;
   active_accounts: number;
   node_count: number;
   threshold_status: "disabled" | "unlimited" | "below" | "reached";
 };
+
+export type IPHistoryEdit = Pick<PlatformIPHistory, "egress_ip" | "historical_accounts">;
 
 export type IPHistoryPage = PageResponse<PlatformIPHistory> & {
   summary: {

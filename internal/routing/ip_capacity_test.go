@@ -81,7 +81,7 @@ func TestSoftIPCeilingFallsBackToLeastLoadedWhenEveryIPIsFull(t *testing.T) {
 	stats.Inc(entryB.GetEgressIP())
 	stats.Inc(entryB.GetEgressIP())
 
-	selected, err := randomRoute(plat, stats, pool, "example.com", nil, time.Minute, true)
+	selected, err := randomRoute(plat, stats, pool, "example.com", nil, time.Minute, true, nil)
 	if err != nil {
 		t.Fatalf("randomRoute: %v", err)
 	}

@@ -153,6 +153,7 @@ func (a *resinApp) initTopologyRuntime(engine *state.StateEngine) (*netutil.Retr
 	// Phase 4: OutboundManager and Router (now that pool exists).
 	log.Println("OutboundManager initialized with lifecycle callbacks")
 	a.topoRuntime.router = routing.NewRouter(routing.RouterConfig{
+		ReleaseStore:    engine,
 		SaveStickyIP:    engine.SaveStickyIP,
 		SaveIPHistory:   engine.SaveIPHistory,
 		DeleteIPHistory: engine.DeleteIPHistory,
@@ -269,11 +270,19 @@ func (a *resinApp) bootstrapFromPersistence(engine *state.StateEngine) error {
 		return fmt.Errorf("load sticky IPs: %w", err)
 	}
 
+	router := a.topoRuntime.router
+	if err := engine.WalkIPLeaseReleases(router.RestoreLeaseReleaseCutoff, router.RestoreLeaseReassignment); err != nil {
+		return fmt.Errorf("load IP lease releases: %w", err)
+	}
+
 	history, err := engine.LoadIPHistory()
 	if err != nil {
 		return fmt.Errorf("load IP history: %w", err)
 	}
-	a.topoRuntime.router.RestoreIPHistory(history)
+	router.RestoreIPHistory(history)
+	if err := engine.WalkIPHistoryAdjustments(router.RestoreIPHistoryAdjustment); err != nil {
+		return fmt.Errorf("load IP history adjustments: %w", err)
+	}
 	historyInitialized, err := engine.IPHistoryInitialized()
 	if err != nil {
 		return fmt.Errorf("load IP history bootstrap: %w", err)

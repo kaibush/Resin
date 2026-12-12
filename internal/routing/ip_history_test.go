@@ -221,7 +221,7 @@ func BenchmarkIPHistoryAllocation5000IPs(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		h, err := randomRoute(p, stats, pool, "", nil, time.Minute, true)
+		h, err := randomRoute(p, stats, pool, "", nil, time.Minute, true, nil)
 		if err != nil || h == node.Zero {
 			b.Fatalf("pick: %v", err)
 		}

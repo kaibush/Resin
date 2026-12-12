@@ -2768,6 +2768,63 @@ a {
   min-width: 0;
 }
 
+.ip-lease-dialog {
+  width: min(570px, calc(100% - 32px));
+  margin: auto;
+  color: var(--text);
+}
+
+.ip-lease-dialog::backdrop {
+  background: rgba(15, 29, 53, 0.36);
+}
+
+.ip-lease-action-form {
+  display: grid;
+  gap: 12px;
+}
+
+.ip-history-common-count {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ip-history-common-count .input,
+.ip-history-edit-list .input {
+  width: 7em;
+  max-width: 100%;
+}
+
+.ip-history-edit-list {
+  overflow: auto;
+  max-height: 38vh;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.ip-history-edit-list table {
+  width: 100%;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+
+.ip-history-edit-list th,
+.ip-history-edit-list td {
+  padding: 6px 8px;
+  text-align: start;
+}
+
+.ip-history-edit-list th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-strong);
+}
+
+.ip-history-edit-list td:first-child {
+  overflow-wrap: anywhere;
+}
+
 .platform-ip-history-toolbar {
   display: flex;
   flex-wrap: wrap;

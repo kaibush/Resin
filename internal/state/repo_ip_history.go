@@ -1,6 +1,8 @@
 package state
 
 import (
+	"database/sql"
+	"net/netip"
 	"time"
 
 	"github.com/Resinat/Resin/internal/model"
@@ -66,6 +68,43 @@ func (r *StateRepo) SaveIPHistory(entries []model.IPHistory) error {
 func (r *StateRepo) DeleteIPHistory(ip string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	_, err := r.db.Exec("DELETE FROM ip_history WHERE egress_ip = ?", ip)
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := deleteIPHistory(tx, ip); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func deleteIPHistory(tx *sql.Tx, ip string) error {
+	if _, err := tx.Exec("DELETE FROM ip_history WHERE egress_ip = ?", ip); err != nil {
+		return err
+	}
+	_, err := tx.Exec("DELETE FROM ip_history_adjustments WHERE egress_ip = ?", ip)
 	return err
+}
+
+// WalkIPHistoryAdjustments runs after the distinct markers have been restored at startup.
+func (r *StateRepo) WalkIPHistoryAdjustments(restore func(netip.Addr, int64)) error {
+	rows, err := r.db.Query("SELECT egress_ip, count_offset FROM ip_history_adjustments")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var address string
+		var offset int64
+		if err := rows.Scan(&address, &offset); err != nil {
+			return err
+		}
+		ip, err := netip.ParseAddr(address)
+		if err != nil {
+			return err
+		}
+		restore(ip.Unmap(), offset)
+	}
+	return rows.Err()
 }

@@ -1,5 +1,6 @@
 import { apiRequest } from "../../lib/api-client";
 import type {
+  IPHistoryEdit,
   IPHistoryPage,
   ListIPHistoryInput,
   ListPlatformLeasesInput,
@@ -20,6 +21,19 @@ export function listPlatformIPHistory(id: string, input: ListIPHistoryInput): Pr
 export function resetPlatformIPHistory(id: string, ip: string): Promise<void> {
   const query = new URLSearchParams({ egress_ip: ip });
   return apiRequest<void>(`${basePath}/${id}/ip-history?${query.toString()}`, { method: "DELETE" });
+}
+
+export function releasePlatformIPLeases(id: string, ips: string[], resetHistory: boolean) {
+  return apiRequest<{ released_leases: number; affected_accounts: number; history_reset: boolean }>(
+    `${basePath}/${id}/actions/release-ip-leases`,
+    { method: "POST", body: { egress_ips: ips, reset_history: resetHistory } },
+  );
+}
+
+export function updatePlatformIPHistory(id: string, items: IPHistoryEdit[]) {
+  return apiRequest<{ updated_ips: number; released_leases: number; affected_accounts: number }>(
+    `${basePath}/${id}/ip-history`, { method: "PATCH", body: { items } },
+  );
 }
 
 type ApiPlatform = Omit<Platform, "regex_filters" | "region_filters"> & {

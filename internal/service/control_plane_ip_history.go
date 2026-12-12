@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"net/netip"
 	"strings"
 
@@ -61,9 +62,73 @@ func (s *ControlPlaneService) ResetIPHistory(platformID, address string) error {
 	if _, ok := s.Pool.GetPlatform(platformID); !ok {
 		return notFound("platform not found")
 	}
-	ip, err := netip.ParseAddr(strings.TrimSpace(address))
-	if err != nil || ip.Zone() != "" {
-		return invalidArg("egress_ip: must be a valid IP address")
+	ip, err := parseEgressIP(address)
+	if err != nil {
+		return err
 	}
 	return s.Router.ResetIPHistory(ip)
+}
+
+func (s *ControlPlaneService) ReleaseIPLeases(platformID, address string, resetHistory bool) (routing.IPLeaseReleaseResult, error) {
+	return s.ReleaseIPLeaseBatch(platformID, []string{address}, resetHistory)
+}
+
+func (s *ControlPlaneService) ReleaseIPLeaseBatch(platformID string, addresses []string, resetHistory bool) (routing.IPLeaseReleaseResult, error) {
+	if _, ok := s.Pool.GetPlatform(platformID); !ok {
+		return routing.IPLeaseReleaseResult{}, notFound("platform not found")
+	}
+	if len(addresses) == 0 {
+		return routing.IPLeaseReleaseResult{}, invalidArg("egress_ips: select at least one IP")
+	}
+	ips := make([]netip.Addr, 0, len(addresses))
+	seen := make(map[netip.Addr]bool, len(addresses))
+	for _, address := range addresses {
+		ip, err := parseEgressIP(address)
+		if err != nil {
+			return routing.IPLeaseReleaseResult{}, err
+		}
+		if seen[ip] {
+			return routing.IPLeaseReleaseResult{}, invalidArg("duplicate egress_ip: " + ip.String())
+		}
+		seen[ip] = true
+		ips = append(ips, ip)
+	}
+	return s.Router.ReleaseIPLeaseBatch(ips, resetHistory)
+}
+
+type IPHistoryEdit struct {
+	EgressIP           string `json:"egress_ip"`
+	HistoricalAccounts *int64 `json:"historical_accounts"`
+}
+
+func (s *ControlPlaneService) UpdateIPHistory(platformID string, edits []IPHistoryEdit) (routing.IPHistoryUpdateResult, error) {
+	if _, ok := s.Pool.GetPlatform(platformID); !ok {
+		return routing.IPHistoryUpdateResult{}, notFound("platform not found")
+	}
+	if len(edits) == 0 {
+		return routing.IPHistoryUpdateResult{}, invalidArg("items: select at least one IP")
+	}
+	targets := make(map[netip.Addr]int64, len(edits))
+	for _, edit := range edits {
+		ip, err := parseEgressIP(edit.EgressIP)
+		if err != nil {
+			return routing.IPHistoryUpdateResult{}, err
+		}
+		if _, duplicate := targets[ip]; duplicate {
+			return routing.IPHistoryUpdateResult{}, invalidArg("duplicate egress_ip: " + ip.String())
+		}
+		if edit.HistoricalAccounts == nil || *edit.HistoricalAccounts < 0 || *edit.HistoricalAccounts > routing.MaxEditableHistoryCount {
+			return routing.IPHistoryUpdateResult{}, invalidArg(fmt.Sprintf("historical_accounts: expected an integer from 0 to %d for %s", routing.MaxEditableHistoryCount, ip))
+		}
+		targets[ip] = *edit.HistoricalAccounts
+	}
+	return s.Router.UpdateIPHistory(targets)
+}
+
+func parseEgressIP(address string) (netip.Addr, error) {
+	ip, err := netip.ParseAddr(strings.TrimSpace(address))
+	if err != nil || ip.Zone() != "" {
+		return netip.Addr{}, invalidArg("egress_ip: must be a valid IP address")
+	}
+	return ip.Unmap(), nil
 }

@@ -73,3 +73,56 @@ func HandleResetIPHistory(cp *service.ControlPlaneService) http.HandlerFunc {
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
+
+func HandleUpdateIPHistory(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := requireUUIDPathParam(w, r, "id", "platform_id")
+		if !ok {
+			return
+		}
+		var req struct {
+			Items []service.IPHistoryEdit `json:"items"`
+		}
+		if err := DecodeBody(r, &req); err != nil {
+			writeDecodeBodyError(w, err)
+			return
+		}
+		result, err := cp.UpdateIPHistory(id, req.Items)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, result)
+	}
+}
+
+func HandleReleaseIPLeases(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := requireUUIDPathParam(w, r, "id", "platform_id")
+		if !ok {
+			return
+		}
+		var req struct {
+			EgressIP     *string  `json:"egress_ip"`
+			EgressIPs    []string `json:"egress_ips"`
+			ResetHistory bool     `json:"reset_history"`
+		}
+		if err := DecodeBody(r, &req); err != nil {
+			writeDecodeBodyError(w, err)
+			return
+		}
+		if req.EgressIP != nil {
+			if req.EgressIPs != nil {
+				writeInvalidArgument(w, "supply only one of egress_ip and egress_ips")
+				return
+			}
+			req.EgressIPs = []string{*req.EgressIP}
+		}
+		result, err := cp.ReleaseIPLeaseBatch(id, req.EgressIPs, req.ResetHistory)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, result)
+	}
+}

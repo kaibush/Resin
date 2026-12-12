@@ -1,6 +1,7 @@
 package state
 
 import (
+	"net/netip"
 	"testing"
 
 	"github.com/Resinat/Resin/internal/model"
@@ -47,5 +48,26 @@ func TestIPHistoryPersistsDeduplicatesAndResetSurvivesRestart(t *testing.T) {
 	initialized, err := engine.IPHistoryInitialized()
 	if err != nil || !initialized {
 		t.Fatalf("bootstrap marker lost: %v", err)
+	}
+}
+
+func TestIPHistoryBatchRollsBackOffsetsAndReleaseCutoffs(t *testing.T) {
+	repo := newTestStateRepo(t)
+	first := netip.MustParseAddr("192.0.2.1")
+	second := netip.MustParseAddr("192.0.2.2")
+	if _, err := repo.db.Exec(`CREATE TRIGGER fail_second BEFORE INSERT ON ip_history_adjustments
+		WHEN NEW.egress_ip = '192.0.2.2' BEGIN SELECT RAISE(ABORT, 'test failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	offset := int64(12)
+	changes := []model.IPLeaseRelease{{EgressIP: first, HistoryOffset: &offset}, {EgressIP: second, HistoryOffset: &offset}}
+	if err := repo.SaveIPLeaseReleases(changes, 100, nil); err == nil {
+		t.Fatal("expected second update to fail")
+	}
+	if err := repo.WalkIPHistoryAdjustments(func(netip.Addr, int64) { t.Error("partial count adjustment") }); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.WalkIPLeaseReleases(func(netip.Addr, int64) { t.Error("partial lease cutoff") }, nil); err != nil {
+		t.Fatal(err)
 	}
 }
