@@ -167,6 +167,13 @@ func TestActiveBalanceConcurrentRememberedExitsAndPersistenceFailure(t *testing.
 func TestActiveBalanceVerificationDoesNotHoldAllocationLock(t *testing.T) {
 	r, p := historyTestRouter(t, "192.0.2.1", "192.0.2.2")
 	p.AllocationPolicy, p.StickyReuseIP = platform.AllocationPolicyPreferIdleIP, true
+	// Independent lease maps avoid incidental xsync bucket collisions while
+	// still exercising the shared allocation and global IP reservation locks.
+	second := platform.NewPlatform("second", "Second", nil, nil)
+	second.AllocationPolicy, second.StickyReuseIP = platform.AllocationPolicyPreferIdleIP, true
+	pool := r.pool.(*routerTestPool)
+	pool.addPlatform(second)
+	pool.rebuildPlatformView(second)
 	verified := make(chan netip.Addr, 2)
 	release := make(chan struct{})
 	var once sync.Once
@@ -179,8 +186,12 @@ func TestActiveBalanceVerificationDoesNotHoldAllocationLock(t *testing.T) {
 		return nil
 	}
 	errs := make(chan error, 2)
-	for _, account := range []string{"alice", "bob"} {
-		go func(account string) { _, err := r.RouteRequest(p.Name, account, ""); errs <- err }(account)
+	for i, account := range []string{"alice", "bob"} {
+		name := p.Name
+		if i == 1 {
+			name = second.Name
+		}
+		go func(name, account string) { _, err := r.RouteRequest(name, account, ""); errs <- err }(name, account)
 	}
 	var exits []netip.Addr
 	for range 2 {
