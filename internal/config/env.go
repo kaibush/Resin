@@ -15,6 +15,10 @@ import (
 
 // EnvConfig holds all environment-variable-driven settings (not hot-updatable).
 type EnvConfig struct {
+	AccountIPLimit int
+	IPAccountLimit int
+	IPActiveLimit  int
+	NewIPCooldown  time.Duration
 	// Directories
 	CacheDir string
 	StateDir string
@@ -85,6 +89,16 @@ func DefaultNodeDNSUpstreams() []string {
 func LoadEnvConfig() (*EnvConfig, error) {
 	cfg := &EnvConfig{}
 	var errs []string
+	cfg.AccountIPLimit = envInt("RESIN_ACCOUNT_MAX_HISTORICAL_IPS", 150, &errs)
+	cfg.IPAccountLimit = envInt("RESIN_IP_MAX_HISTORICAL_ACCOUNTS", 100, &errs)
+	cfg.IPActiveLimit = envInt("RESIN_IP_MAX_ACTIVE_ACCOUNTS", 10, &errs)
+	cfg.NewIPCooldown = envDuration("RESIN_IP_NEW_BINDING_COOLDOWN", 24*time.Hour, &errs)
+	validatePositive("RESIN_ACCOUNT_MAX_HISTORICAL_IPS", cfg.AccountIPLimit, &errs)
+	validatePositive("RESIN_IP_MAX_HISTORICAL_ACCOUNTS", cfg.IPAccountLimit, &errs)
+	validatePositive("RESIN_IP_MAX_ACTIVE_ACCOUNTS", cfg.IPActiveLimit, &errs)
+	if cfg.NewIPCooldown <= 0 {
+		errs = append(errs, "RESIN_IP_NEW_BINDING_COOLDOWN must be positive")
+	}
 
 	// --- Directories ---
 	cfg.CacheDir = envStr("RESIN_CACHE_DIR", "/var/cache/resin")

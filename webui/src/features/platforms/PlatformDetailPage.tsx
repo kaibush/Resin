@@ -350,6 +350,7 @@ export function PlatformDetailPage() {
       header: t("出口 IP"),
       cell: ({ row }) => <span title={`${t("出口 IP 上次验证")}: ${formatDateTime(row.original.egress_verified_at || "")}`}>{row.original.egress_ip || "-"}<small style={{ display: "block" }}>{formatDateTime(row.original.egress_verified_at || "")}</small></span>,
     },
+    { accessorKey: "historical_ip_count", header: t("账号累计 IP 数") },
     {
       accessorKey: "expiry",
       header: t("过期时间"),
@@ -577,7 +578,7 @@ export function PlatformDetailPage() {
                       <label className="subscription-switch-label" htmlFor="detail-edit-sticky-reuse-ip">{t("到期优先复用原 IP")}</label>
                       <Switch id="detail-edit-sticky-reuse-ip" aria-describedby="detail-edit-sticky-reuse-hint" {...editForm.register("sticky_reuse_ip")} />
                     </div>
-                    <p className="muted" id="detail-edit-sticky-reuse-hint">{t("开启后，同一粘性标记优先复用最近的出口 IP；原 IP 在当前平台不可用时才重新分配。最近绑定跨平台保留，删除平台不清除。新平台默认关闭，需单独开启。优先级高于历史均衡及软门限。")}</p>
+                    <p className="muted" id="detail-edit-sticky-reuse-hint">{t("开启后优先复用最近的出口 IP，绑定跨平台保留。优先空闲出口策略会在真实历史限制内均衡，并优先使用账号曾用过的 IP；代理删除、重新导入不会清除历史。")}</p>
                   </div>
 
                   <div className="field-group">
@@ -604,7 +605,7 @@ export function PlatformDetailPage() {
                         </option>
                       ))}
                     </Select>
-                    <p className="muted">{t("关闭历史均衡时，所有请求按此策略选择节点。开启后，新粘性绑定优先选择历史不同账号数较少的 IP，再按此策略选择同一 IP 下的节点；有效绑定保持不变。")}</p>
+                    <p className="muted">{t("优先空闲出口策略先保持合适的旧绑定，再在账号曾用 IP 中均衡。新增纯净出口可通过受控迁移接入；新增 IP 受账号冷却和两侧历史上限限制，没有安全容量时停止分配。")}</p>
                   </div>
 
                   <div className="field-group field-span-2">
@@ -621,7 +622,7 @@ export function PlatformDetailPage() {
  </div>
  <label className="field-label" htmlFor="detail-edit-ip-governance-limit">{t("每个出口 IP 的历史账号软门限")}</label>
  <Input id="detail-edit-ip-governance-limit" type="number" min={0} max={100000} step={1} {...editForm.register("ip_governance_max_accounts_per_ip", { valueAsNumber: true })} />
- <p className="muted">{t("仅开启后记录并按历史不同账号数均衡。同一标记再次使用同一 IP 不重复计数，租约到期不减数，跨平台同一出口合并统计。全部达到门限时仍选择历史账号最少的 IP；0 表示不设门限。关闭后保留历史，恢复平台原分配策略。")}</p>
+ <p className="muted">{t("开启后记录跨平台历史不同账号数，重复复用不加数，到期不减数。优先空闲出口策略另按真实历史硬限制保护账号和 IP，关闭此开关也保留保护；其他策略按历史数与软门限分配。0 表示不设软门限。")}</p>
  </div>
  <div className="field-group">
                     <label className="field-label" htmlFor="detail-edit-passive-circuit-breaker" style={{ visibility: "hidden" }}>

@@ -61,6 +61,7 @@ export type PlatformUpdateInput = {
 };
 
 export type PlatformLease = {
+  historical_ip_count?: number;
   egress_verified_at?: string;
   platform_id: string;
   account: string;
@@ -75,18 +76,24 @@ export type PlatformLeaseSortBy = "account" | "expiry" | "last_accessed";
 export type SortOrder = "asc" | "desc";
 
 export type PlatformIPHistory = {
+	 exposure_accounts: number;
   egress_ip: string;
   historical_accounts: number;
   recorded_accounts: number;
   active_accounts: number;
   node_count: number;
-  threshold_status: "disabled" | "unlimited" | "below" | "reached";
+  threshold_status: "disabled" | "unlimited" | "below" | "reached" | "blocked";
 };
 
 export type IPHistoryEdit = Pick<PlatformIPHistory, "egress_ip" | "historical_accounts">;
 
 export type IPHistoryPage = PageResponse<PlatformIPHistory> & {
   summary: {
+	 exposure_protection: boolean;
+	 account_historical_ip_limit: number;
+	 ip_historical_account_limit: number;
+	 ip_active_account_limit: number;
+	 blocked_ips: number;
     available_ips: number;
     used_ips: number;
     unused_ips: number;

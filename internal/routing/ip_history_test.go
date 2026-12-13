@@ -88,6 +88,7 @@ func TestIPHistorySwitchUsesHistoryOnlyWhenEnabled(t *testing.T) {
 		t.Fatalf("disabled platform recorded history: %d", n)
 	}
 	p.IPGovernanceEnabled = true
+	p.AllocationPolicy = platform.AllocationPolicyBalanced
 	result, err = r.RouteRequest(p.Name, "enabled-account", "")
 	if err != nil || result.EgressIP != second {
 		t.Fatalf("enabled did not prefer history over active load: %+v %v", result, err)

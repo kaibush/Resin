@@ -61,8 +61,36 @@ func (r *StateRepo) SaveIPHistory(entries []model.IPHistory) error {
 		if _, err := stmt.Exec(entry.EgressIP, entry.AccountHash, entry.FirstSeenNs); err != nil {
 			return err
 		}
+		if _, err := tx.Exec("INSERT INTO ip_exposures (egress_ip, account_hash, first_seen_ns) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", entry.EgressIP, entry.AccountHash, entry.FirstSeenNs); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
+}
+
+// Exposure history is immutable; resetting policy history never deletes it.
+func (r *StateRepo) LoadIPExposures() ([]model.IPHistory, error) {
+	rows, err := r.db.Query("SELECT egress_ip, account_hash, first_seen_ns FROM ip_exposures")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var entries []model.IPHistory
+	for rows.Next() {
+		var entry model.IPHistory
+		if err := rows.Scan(&entry.EgressIP, &entry.AccountHash, &entry.FirstSeenNs); err != nil {
+			return nil, err
+		}
+		entries = append(entries, entry)
+	}
+	return entries, rows.Err()
+}
+
+func (r *StateRepo) SaveIPExposure(entry model.IPHistory) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, err := r.db.Exec("INSERT INTO ip_exposures (egress_ip, account_hash, first_seen_ns) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", entry.EgressIP, entry.AccountHash, entry.FirstSeenNs)
+	return err
 }
 
 func (r *StateRepo) DeleteIPHistory(ip string) error {

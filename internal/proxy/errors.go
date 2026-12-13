@@ -56,6 +56,7 @@ var (
 		Message:    "Account extraction failed and platform rejects unmatched requests",
 	}
 	ErrProbeBudget      = &ProxyError{HTTPCode: http.StatusServiceUnavailable, ResinError: "PROBE_BUDGET_EXHAUSTED", Message: "Probe traffic budget exhausted; node verification is required"}
+	ErrIPExposureLimit  = &ProxyError{HTTPCode: http.StatusServiceUnavailable, ResinError: "IP_EXPOSURE_LIMIT", Message: "No exit satisfies historical exposure limits and active capacity"}
 	ErrNoAvailableNodes = &ProxyError{
 		HTTPCode:   http.StatusServiceUnavailable,
 		ResinError: "NO_AVAILABLE_NODES",
@@ -139,6 +140,9 @@ func mapRouteError(err error) *ProxyError {
 	}
 	if errors.Is(err, routing.ErrPlatformNotFound) {
 		return ErrPlatformNotFound
+	}
+	if errors.Is(err, routing.ErrIPExposureLimit) {
+		return ErrIPExposureLimit
 	}
 	if errors.Is(err, routing.ErrNoAvailableNodes) {
 		return ErrNoAvailableNodes

@@ -1,9 +1,14 @@
 import type { AppLocale } from "./locale";
 
+
 export const APP_TITLE_ZH = "Resin · 高性能粘性代理池";
 const APP_TITLE_EN = "Resin · Sticky Proxy Pool";
 
 const EXACT_ZH_TO_EN: Record<string, string> = {
+  "真实累计账号数": "Lifetime account count",
+  "历史暴露超限": "Lifetime exposure exceeded",
+  "账号累计 IP 数": "Lifetime IP count per account",
+  "真实历史限制：每账号最多 {{account}} 个 IP，每 IP 最多 {{ip}} 个账号；{{blocked}} 个出口超限，停止分配。清零策略计数不会清除真实历史。": "Lifetime limits: {{account}} IPs per account and {{ip}} accounts per IP. {{blocked}} exits exceed the limit and are blocked. Resetting policy counters preserves lifetime history.",
   "IP 使用": "IP usage",
   "每个出口 IP 的历史账号数与软门限": "Historical account counts and soft ceilings per egress IP",
   "出口 IP 使用历史": "Egress IP usage history",
@@ -479,13 +484,11 @@ Note: Once enabled, requests without authentication information are rejected ins
   "优先低延迟": "Prefer low latency",
   "优先活跃租约较少的出口 IP": "Prefer the egress IP with fewer active leases",
   "到期优先复用原 IP": "Prefer previous IP after lease expiry",
-  "开启后，同一粘性标记优先复用最近的出口 IP；原 IP 在当前平台不可用时才重新分配。最近绑定跨平台保留，删除平台不清除。新平台默认关闭，需单独开启。优先级高于历史均衡及软门限。": "Reuse the sticky marker’s latest available exit IP. Bindings survive platform deletion and are shared across platforms. New platforms default to off and must opt in separately. Reuse takes priority over historical balancing and its soft limit.",
+  "开启后优先复用最近的出口 IP，绑定跨平台保留。优先空闲出口策略会在真实历史限制内均衡，并优先使用账号曾用过的 IP；代理删除、重新导入不会清除历史。": "Prefer the latest exit IP and keep bindings across platforms. The idle-IP policy balances within lifetime exposure limits and prefers previously used IPs. Removing or reimporting proxies preserves history.",
   "启用历史账号 IP 均衡": "Enable historical account IP balancing",
   "每个出口 IP 的历史账号软门限": "Historical account soft ceiling per egress IP",
-  "仅开启后记录并按历史不同账号数均衡。同一标记再次使用同一 IP 不重复计数，租约到期不减数，跨平台同一出口合并统计。全部达到门限时仍选择历史账号最少的 IP；0 表示不设门限。关闭后保留历史，恢复平台原分配策略。":
-    "Only enabled platforms record and balance historical distinct markers per IP. Reusing a marker on the same IP does not increment the count; expiry does not decrement it. Counts are shared across platforms. When all IPs reach the soft ceiling, the least-used IP is still selected. Zero disables the ceiling. Turning balancing off preserves history and restores the platform allocation policy.",
-  "关闭历史均衡时，所有请求按此策略选择节点。开启后，新粘性绑定优先选择历史不同账号数较少的 IP，再按此策略选择同一 IP 下的节点；有效绑定保持不变。":
-    "When historical balancing is off, this policy selects nodes for all requests. When enabled, new sticky bindings prefer IPs with fewer historical distinct accounts, then use this policy within the selected IP. Valid bindings stay sticky.",
+  "开启后记录跨平台历史不同账号数，重复复用不加数，到期不减数。优先空闲出口策略另按真实历史硬限制保护账号和 IP，关闭此开关也保留保护；其他策略按历史数与软门限分配。0 表示不设软门限。": "Record distinct historical accounts across platforms; reuse does not add to the count and expiry does not reduce it. The idle-IP policy also enforces lifetime account and IP limits, even with this switch off. Other policies use historical counts and the soft ceiling. Zero disables the soft ceiling.",
+  "优先空闲出口策略先保持合适的旧绑定，再在账号曾用 IP 中均衡。新增纯净出口可通过受控迁移接入；新增 IP 受账号冷却和两侧历史上限限制，没有安全容量时停止分配。": "The idle-IP policy preserves suitable bindings, then balances across previously used IPs. Fresh exits can receive controlled migrations. New relationships respect the account cooldown and both lifetime limits; allocation stops when safe capacity is exhausted.",
   "租约保持时长": "Lease Sticky TTL",
   "租约保持时长（可选）": "Lease Sticky TTL (optional)",
   "节点名正则过滤规则": "Node name regex filters",

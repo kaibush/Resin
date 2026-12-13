@@ -43,6 +43,12 @@ func TestLoadEnvConfig_Defaults(t *testing.T) {
 	assertEqual(t, "ResinPort", cfg.ResinPort, 2260)
 	assertEqual(t, "APIMaxBodyBytes", cfg.APIMaxBodyBytes, 1<<20)
 
+	// Lifetime exposure protection
+	assertEqual(t, "AccountIPLimit", cfg.AccountIPLimit, 150)
+	assertEqual(t, "IPAccountLimit", cfg.IPAccountLimit, 100)
+	assertEqual(t, "IPActiveLimit", cfg.IPActiveLimit, 10)
+	assertEqual(t, "NewIPCooldown", cfg.NewIPCooldown, 24*time.Hour)
+
 	// Core
 	assertEqual(t, "MaxLatencyTableEntries", cfg.MaxLatencyTableEntries, 12)
 	assertEqual(t, "ProbeConcurrency", cfg.ProbeConcurrency, 8)
@@ -600,5 +606,22 @@ func assertContains(t *testing.T, s, substr string) {
 	t.Helper()
 	if !strings.Contains(s, substr) {
 		t.Errorf("expected %q to contain %q", s, substr)
+	}
+}
+
+func TestExposureLimitConfigurationRejectsInvalidValues(t *testing.T) {
+	for key, value := range map[string]string{
+		"RESIN_ACCOUNT_MAX_HISTORICAL_IPS": "0",
+		"RESIN_IP_MAX_HISTORICAL_ACCOUNTS": "-1",
+		"RESIN_IP_MAX_ACTIVE_ACCOUNTS":     "0",
+		"RESIN_IP_NEW_BINDING_COOLDOWN":    "0s",
+	} {
+		t.Run(key, func(t *testing.T) {
+			setEnvs(t, requiredEnvs())
+			t.Setenv(key, value)
+			if _, err := LoadEnvConfig(); err == nil || !strings.Contains(err.Error(), key) {
+				t.Fatalf("invalid protective limit accepted: %v", err)
+			}
+		})
 	}
 }

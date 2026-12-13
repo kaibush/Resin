@@ -142,6 +142,8 @@ type IPLoadStats struct {
 	allocationMu        sync.Mutex
 	candidateMu         sync.Mutex
 	candidates          ipRouteSnapshot
+	balancePlanMu       sync.Mutex
+	balancePlan         atomic.Pointer[ipBalancePlan]
 }
 
 type ipRouteSnapshot struct {

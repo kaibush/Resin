@@ -1470,3 +1470,10 @@ func TestFullErrorTable(t *testing.T) {
 		}
 	}
 }
+
+func TestMapRouteErrorExposureLimit(t *testing.T) {
+	pe := mapRouteError(routing.ErrIPExposureLimit)
+	if pe.HTTPCode != http.StatusServiceUnavailable || pe.ResinError != "IP_EXPOSURE_LIMIT" {
+		t.Fatalf("exposure exhaustion must retain its specific reason: %+v", pe)
+	}
+}

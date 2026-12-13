@@ -16,14 +16,15 @@ import (
 
 // LeaseResponse is the API response for a lease.
 type LeaseResponse struct {
-	EgressVerifiedAt string `json:"egress_verified_at,omitempty"`
-	PlatformID       string `json:"platform_id"`
-	Account          string `json:"account"`
-	NodeHash         string `json:"node_hash"`
-	NodeTag          string `json:"node_tag"`
-	EgressIP         string `json:"egress_ip"`
-	Expiry           string `json:"expiry"`
-	LastAccessed     string `json:"last_accessed"`
+	HistoricalIPCount int    `json:"historical_ip_count,omitempty"`
+	EgressVerifiedAt  string `json:"egress_verified_at,omitempty"`
+	PlatformID        string `json:"platform_id"`
+	Account           string `json:"account"`
+	NodeHash          string `json:"node_hash"`
+	NodeTag           string `json:"node_tag"`
+	EgressIP          string `json:"egress_ip"`
+	Expiry            string `json:"expiry"`
+	LastAccessed      string `json:"last_accessed"`
 }
 
 func leaseToResponse(lease model.Lease, nodeTag string) LeaseResponse {
@@ -184,6 +185,9 @@ func (s *ControlPlaneService) GetIPLeaseCount(ip string) (int64, error) {
 
 // Only display a verification timestamp when it belongs to the lease's IP.
 func (s *ControlPlaneService) withLeaseVerification(resp LeaseResponse) LeaseResponse {
+	if s != nil && s.Router != nil {
+		resp.HistoricalIPCount = s.Router.AccountExposureCount(resp.Account)
+	}
 	if s == nil || s.Pool == nil {
 		return resp
 	}

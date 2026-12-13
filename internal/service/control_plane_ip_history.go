@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"strings"
 
+	"github.com/Resinat/Resin/internal/platform"
 	"github.com/Resinat/Resin/internal/routing"
 )
 
@@ -14,13 +15,18 @@ type IPHistoryEntry struct {
 }
 
 type IPHistorySummary struct {
-	AvailableIPs int  `json:"available_ips"`
-	UsedIPs      int  `json:"used_ips"`
-	UnusedIPs    int  `json:"unused_ips"`
-	ActiveIPs    int  `json:"active_ips"`
-	ReachedIPs   int  `json:"reached_ips"`
-	Enabled      bool `json:"enabled"`
-	SoftLimit    int  `json:"soft_limit"`
+	ExposureProtection       bool `json:"exposure_protection"`
+	AccountHistoricalIPLimit int  `json:"account_historical_ip_limit"`
+	IPHistoricalAccountLimit int  `json:"ip_historical_account_limit"`
+	IPActiveAccountLimit     int  `json:"ip_active_account_limit"`
+	BlockedIPs               int  `json:"blocked_ips"`
+	AvailableIPs             int  `json:"available_ips"`
+	UsedIPs                  int  `json:"used_ips"`
+	UnusedIPs                int  `json:"unused_ips"`
+	ActiveIPs                int  `json:"active_ips"`
+	ReachedIPs               int  `json:"reached_ips"`
+	Enabled                  bool `json:"enabled"`
+	SoftLimit                int  `json:"soft_limit"`
 }
 
 func (s *ControlPlaneService) GetIPHistory(platformID string) ([]IPHistoryEntry, IPHistorySummary, error) {
@@ -33,6 +39,8 @@ func (s *ControlPlaneService) GetIPHistory(platformID string) ([]IPHistoryEntry,
 		return nil, IPHistorySummary{}, err
 	}
 	summary := IPHistorySummary{AvailableIPs: len(loads), Enabled: p.IPGovernanceEnabled, SoftLimit: p.IPGovernanceMaxAccountsPerIP}
+	summary.ExposureProtection = p.AllocationPolicy == platform.AllocationPolicyPreferIdleIP
+	summary.AccountHistoricalIPLimit, summary.IPHistoricalAccountLimit, summary.IPActiveAccountLimit = s.Router.ExposureLimits()
 	entries := make([]IPHistoryEntry, 0, len(loads))
 	for _, load := range loads {
 		status := "below"
@@ -54,6 +62,10 @@ func (s *ControlPlaneService) GetIPHistory(platformID string) ([]IPHistoryEntry,
 			summary.ReachedIPs++
 		}
 		entries = append(entries, IPHistoryEntry{load, status})
+		if summary.ExposureProtection && load.ExposureAccounts > summary.IPHistoricalAccountLimit {
+			entries[len(entries)-1].ThresholdStatus = "blocked"
+			summary.BlockedIPs++
+		}
 	}
 	return entries, summary, nil
 }

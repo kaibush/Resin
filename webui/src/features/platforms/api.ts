@@ -88,6 +88,7 @@ function normalizePlatformPage(raw: PageResponse<ApiPlatform>): PageResponse<Pla
 
 function normalizeLease(raw: ApiPlatformLease): PlatformLease {
   return {
+    historical_ip_count: raw.historical_ip_count ?? 0,
     platform_id: typeof raw.platform_id === "string" ? raw.platform_id : "",
     account: typeof raw.account === "string" ? raw.account : "",
     node_hash: typeof raw.node_hash === "string" ? raw.node_hash : "",

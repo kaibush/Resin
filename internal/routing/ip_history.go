@@ -23,6 +23,7 @@ type ipHistory struct {
 	maintenance  sync.RWMutex
 	entries      *xsync.Map[netip.Addr, *xsync.Map[[sha256.Size]byte, struct{}]]
 	counts       *IPLoadStats
+	exposures    *ipExposures
 	save         func([]model.IPHistory) error
 	remove       func(string) error
 }
@@ -106,6 +107,9 @@ func (h *ipHistory) record(account string, ip netip.Addr, commit func()) error {
 			}
 		}
 		finish(true)
+		if h.exposures != nil {
+			h.exposures.restore(historyEntry(account, ip, time.Now().UnixNano()))
+		}
 		return struct{}{}, xsync.UpdateOp
 	})
 	if saveErr != nil {
@@ -117,6 +121,7 @@ func (h *ipHistory) record(account string, ip netip.Addr, commit func()) error {
 // RestoreIPHistory is called once, before serving traffic.
 func (r *Router) RestoreIPHistory(entries []model.IPHistory) {
 	for _, entry := range entries {
+		r.exposures.restore(entry)
 		ip, err := netip.ParseAddr(entry.EgressIP)
 		digest, valid := decodeHistoryDigest(entry.AccountHash)
 		if err != nil || !valid {
@@ -200,6 +205,7 @@ func (h *ipHistory) clearCounts(ip netip.Addr) {
 }
 
 type IPHistoryLoad struct {
+	ExposureAccounts   int    `json:"exposure_accounts"`
 	EgressIP           string `json:"egress_ip"`
 	HistoricalAccounts int64  `json:"historical_accounts"`
 	RecordedAccounts   int64  `json:"recorded_accounts"`
@@ -219,7 +225,8 @@ func (r *Router) SnapshotIPHistory(platformID string) ([]IPHistoryLoad, error) {
 	entries := make([]IPHistoryLoad, 0, len(byIP))
 	for ip, nodes := range byIP {
 		entries = append(entries, IPHistoryLoad{
-			EgressIP: ip.String(), HistoricalAccounts: r.HistoricalIPCount(ip),
+			ExposureAccounts: r.exposures.countIP(ip),
+			EgressIP:         ip.String(), HistoricalAccounts: r.HistoricalIPCount(ip),
 			RecordedAccounts: r.ipHistory.recordedAccounts(ip), ActiveAccounts: r.LeaseIPCount(ip), NodeCount: len(nodes),
 		})
 	}

@@ -153,6 +153,11 @@ func (a *resinApp) initTopologyRuntime(engine *state.StateEngine) (*netutil.Retr
 	// Phase 4: OutboundManager and Router (now that pool exists).
 	log.Println("OutboundManager initialized with lifecycle callbacks")
 	a.topoRuntime.router = routing.NewRouter(routing.RouterConfig{
+		AccountIPLimit:  a.envCfg.AccountIPLimit,
+		IPAccountLimit:  a.envCfg.IPAccountLimit,
+		IPActiveLimit:   a.envCfg.IPActiveLimit,
+		NewIPCooldown:   a.envCfg.NewIPCooldown,
+		SaveIPExposure:  engine.SaveIPExposure,
 		ReleaseStore:    engine,
 		SaveStickyIP:    engine.SaveStickyIP,
 		SaveIPHistory:   engine.SaveIPHistory,
@@ -271,6 +276,11 @@ func (a *resinApp) bootstrapFromPersistence(engine *state.StateEngine) error {
 	}
 
 	router := a.topoRuntime.router
+	exposures, err := engine.LoadIPExposures()
+	if err != nil {
+		return fmt.Errorf("load IP exposures: %w", err)
+	}
+	router.RestoreIPExposures(exposures)
 	if err := engine.WalkIPLeaseReleases(router.RestoreLeaseReleaseCutoff, router.RestoreLeaseReassignment); err != nil {
 		return fmt.Errorf("load IP lease releases: %w", err)
 	}

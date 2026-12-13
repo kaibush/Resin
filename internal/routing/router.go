@@ -43,6 +43,7 @@ type Router struct {
 	states               *xsync.Map[string, *PlatformRoutingState]
 	globalIPStats        *IPLoadStats
 	ipHistory            *ipHistory
+	exposures            *ipExposures
 	allocationMu         sync.Mutex // serializes short cross-platform IP reservations
 	authorities          func() []string
 	p2cWindow            func() time.Duration
@@ -51,6 +52,11 @@ type Router struct {
 }
 
 type RouterConfig struct {
+	AccountIPLimit  int
+	IPAccountLimit  int
+	IPActiveLimit   int
+	NewIPCooldown   time.Duration
+	SaveIPExposure  func(model.IPHistory) error
 	ReleaseStore    IPLeaseReleaseStore
 	SaveStickyIP    func(model.StickyIP) error
 	SaveIPHistory   func([]model.IPHistory) error
@@ -85,6 +91,8 @@ func NewRouter(cfg RouterConfig) *Router {
 		nodeTagResolver:      cfg.NodeTagResolver,
 	}
 	r.ipHistory = newIPHistory(cfg.SaveIPHistory, cfg.DeleteIPHistory, &r.allocationMu)
+	r.exposures = newIPExposures(cfg)
+	r.ipHistory.exposures = r.exposures
 	return r
 }
 
@@ -106,6 +114,7 @@ const (
 	leaseInvalidationNone leaseInvalidationReason = iota
 	leaseInvalidationExpire
 	leaseInvalidationRemove
+	leaseInvalidationRebalance
 )
 
 func (r *Router) RouteRequest(platName, account, target string) (RouteResult, error) {
@@ -195,6 +204,7 @@ func (r *Router) routeSticky(
 	targetDomain string,
 	now time.Time,
 ) (RouteResult, error) {
+	r.prepareIPBalancePlan(plat, state)
 	gate := &r.leaseMaintenance[r.leaseShard(account)]
 	gate.RLock()
 	defer gate.RUnlock()
@@ -206,6 +216,9 @@ func (r *Router) routeSticky(
 		excluded := r.exclusionsFor(plat.ID, account)
 		// Try remembered or recorded exits before warming a new node for a miss.
 		useCurrent := loaded && !current.IsExpired(time.Now()) && !excluded.excludes(current.EgressIP)
+		if useCurrent && r.shouldRebalanceLease(plat, state.IPLoadStats, current, account) {
+			useCurrent = false
+		}
 		if r.prepareRoute != nil && (useCurrent || (!plat.StickyReuseIP && len(excluded) == 0)) {
 			h := node.Zero
 			if useCurrent {
@@ -265,9 +278,21 @@ func (r *Router) decideStickyLease(
 		invalidation = leaseInvalidationExpire
 		loaded = false
 	}
+	if loaded && r.shouldRebalanceLease(plat, state.IPLoadStats, current, account) {
+		invalidation = leaseInvalidationRebalance
+		loaded = false
+	}
 
 	if loaded {
 		if newLease, hitResult, ok := r.tryLeaseHit(plat, account, current, nowNs); ok {
+			if plat.AllocationPolicy == platform.AllocationPolicyPreferIdleIP && !r.exposures.known(account, newLease.EgressIP) {
+				if !r.exposures.reserve(account, newLease.EgressIP) {
+					return current, xsync.CancelOp, RouteResult{}, ErrIPExposureLimit
+				}
+				if err := r.exposures.record(account, newLease.EgressIP); err != nil {
+					return current, xsync.CancelOp, RouteResult{}, err
+				}
+			}
 			if err := r.rememberStickyIP(plat, account, newLease.EgressIP, newLease.CreatedAtNs); err != nil {
 				return current, xsync.CancelOp, RouteResult{}, err
 			}
@@ -279,6 +304,14 @@ func (r *Router) decideStickyLease(
 			return newLease, xsync.UpdateOp, hitResult, nil
 		}
 		if newLease, rotatedResult, ok := r.tryLeaseSameIPRotation(plat, account, current, targetDomain, nowNs); ok {
+			if plat.AllocationPolicy == platform.AllocationPolicyPreferIdleIP && !r.exposures.known(account, newLease.EgressIP) {
+				if !r.exposures.reserve(account, newLease.EgressIP) {
+					return current, xsync.CancelOp, RouteResult{}, ErrIPExposureLimit
+				}
+				if err := r.exposures.record(account, newLease.EgressIP); err != nil {
+					return current, xsync.CancelOp, RouteResult{}, err
+				}
+			}
 			if err := r.rememberStickyIP(plat, account, newLease.EgressIP, newLease.CreatedAtNs); err != nil {
 				return current, xsync.CancelOp, RouteResult{}, err
 			}
@@ -318,6 +351,12 @@ func (r *Router) createOrAbortStickyLease(
 	excluded leaseExclusions,
 ) (Lease, xsync.ComputeOp, RouteResult, error) {
 	newLease, createdResult, err := r.createLease(plat, state, account, targetDomain, previous, excluded)
+	if err == nil && plat.AllocationPolicy == platform.AllocationPolicyPreferIdleIP {
+		err = r.exposures.record(account, newLease.EgressIP)
+		if err != nil {
+			r.releaseSelectionReservation(state.IPLoadStats, newLease.EgressIP, plat.IPGovernanceEnabled)
+		}
+	}
 	if err == nil {
 		err = r.rememberStickyIP(plat, account, newLease.EgressIP, newLease.CreatedAtNs)
 		if err != nil {
@@ -334,6 +373,26 @@ func (r *Router) createOrAbortStickyLease(
 		}
 	}
 	if err != nil {
+		// Balancing is optional maintenance. If selecting a replacement fails,
+		// retain a still-valid original lease instead of breaking its request.
+		if invalidation == leaseInvalidationRebalance && !newLease.EgressIP.IsValid() && r.exposures.canAdd(account, previous.EgressIP, false) && state.IPLoadStats.allocationLoad(previous.EgressIP) < int64(r.exposures.activeLimit) {
+			if kept, hit, ok := r.tryLeaseHit(plat, account, previous, time.Now().UnixNano()); ok {
+				r.allocationMu.Lock()
+				canKeep := state.IPLoadStats.allocationLoad(previous.EgressIP) < int64(r.exposures.activeLimit) && r.exposures.reserve(account, previous.EgressIP)
+				if canKeep {
+					state.IPLoadStats.Inc(previous.EgressIP)
+				}
+				r.allocationMu.Unlock()
+				if canKeep {
+					if saveErr := r.exposures.record(account, previous.EgressIP); saveErr == nil {
+						return kept, xsync.UpdateOp, hit, nil
+					} else {
+						err = saveErr
+						state.IPLoadStats.Dec(previous.EgressIP)
+					}
+				}
+			}
+		}
 		r.cleanupPreviousLease(previous, hadPreviousLease, invalidation, plat.ID, account)
 		lease, op := abortLeaseCreate(previous, hadPreviousLease)
 		return lease, op, RouteResult{}, err
@@ -444,7 +503,14 @@ func (r *Router) createLease(
 			unavailableIPs[entry.EgressIP] = true
 		}
 	}
-	if plat.StickyReuseIP || len(excluded) > 0 {
+	if plat.AllocationPolicy == platform.AllocationPolicyPreferIdleIP {
+		var err error
+		h, selectedIP, err = r.selectBalancedStickyRoute(plat, stats, account, targetDomain, previous, unavailableIPs)
+		if err != nil {
+			return Lease{}, RouteResult{}, err
+		}
+		retireIP = netip.Addr{}
+	} else if plat.StickyReuseIP || len(excluded) > 0 {
 		// Retire exactly once, including when preparation or persistence fails.
 		if retireIP.IsValid() {
 			r.allocationMu.Lock()
@@ -528,7 +594,7 @@ func (r *Router) cleanupPreviousLease(
 			EgressIP:    lease.EgressIP,
 			CreatedAtNs: lease.CreatedAtNs,
 		})
-	case leaseInvalidationRemove:
+	case leaseInvalidationRemove, leaseInvalidationRebalance:
 		r.emitLeaseEvent(LeaseEvent{
 			Type:        LeaseRemove,
 			PlatformID:  platformID,

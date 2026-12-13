@@ -101,14 +101,15 @@ export function PlatformIPHistoryPanel({ platform, onConfigure }: { platform: Pl
       </small>}
     </> },
     { accessorKey: "active_accounts", header: t("当前活跃租约数") },
+	{ accessorKey: "exposure_accounts", header: t("真实累计账号数") },
     { accessorKey: "node_count", header: t("可用节点数") },
     { id: "limit", header: t("软门限"), cell: () => summary?.enabled && summary.soft_limit > 0 ? summary.soft_limit : "—" },
     {
       accessorKey: "threshold_status", header: t("门限状态"),
       cell: ({ row }) => {
         const value = row.original.threshold_status;
-        return <Badge variant={value === "reached" ? "warning" : value === "below" ? "success" : "muted"}>
-          {t({ disabled: "未启用", unlimited: "未设门限", below: "低于门限", reached: "已达门限" }[value])}
+        return <Badge variant={value === "reached" || value === "blocked" ? "warning" : value === "below" ? "success" : "muted"}>
+          {t({ disabled: "未启用", unlimited: "未设门限", below: "低于门限", reached: "已达门限", blocked: "历史暴露超限" }[value])}
         </Badge>;
       },
     },
@@ -153,6 +154,7 @@ export function PlatformIPHistoryPanel({ platform, onConfigure }: { platform: Pl
       </Card>)}
     </div>
     <p className="muted">{t("其中 {{count}} 个可用 IP 当前有活跃租约。", { count: summary?.active_ips ?? "—" })}</p>
+	{summary?.exposure_protection && <p className="muted">{t("真实历史限制：每账号最多 {{account}} 个 IP，每 IP 最多 {{ip}} 个账号；{{blocked}} 个出口超限，停止分配。清零策略计数不会清除真实历史。", { account: summary.account_historical_ip_limit, ip: summary.ip_historical_account_limit, blocked: summary.blocked_ips })}</p>}
     <form className="platform-ip-history-toolbar" onSubmit={(event) => { event.preventDefault(); setSubmittedSearch(search.trim()); setPage(0); }}>
       <label className="search-box" htmlFor="ip-history-search"><Search size={16} />
         <Input id="ip-history-search" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("搜索出口 IP")} aria-label={t("搜索出口 IP")} />

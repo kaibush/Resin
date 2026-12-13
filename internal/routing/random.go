@@ -48,7 +48,7 @@ func randomRoute(
 	if governed || plat.AllocationPolicy == platform.AllocationPolicyPreferIdleIP {
 		maxAccountsPerIP := int64(0)
 		load := stats.allocationLoad
-		if governed {
+		if governed && plat.AllocationPolicy != platform.AllocationPolicyPreferIdleIP {
 			maxAccountsPerIP = int64(plat.IPGovernanceMaxAccountsPerIP)
 			load = stats.Reserved
 			if stats.historyLoad != nil {

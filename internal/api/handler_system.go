@@ -9,6 +9,10 @@ import (
 )
 
 type systemEnvConfigResponse struct {
+	AccountIPLimit                                  int             `json:"account_max_historical_ips"`
+	IPAccountLimit                                  int             `json:"ip_max_historical_accounts"`
+	IPActiveLimit                                   int             `json:"ip_max_active_accounts"`
+	NewIPCooldown                                   config.Duration `json:"ip_new_binding_cooldown"`
 	CacheDir                                        string          `json:"cache_dir"`
 	StateDir                                        string          `json:"state_dir"`
 	LogDir                                          string          `json:"log_dir"`
@@ -108,6 +112,7 @@ func systemEnvConfigSnapshot(envCfg *config.EnvConfig) *systemEnvConfigResponse 
 	adminTokenSet := envCfg.AdminToken != ""
 	proxyTokenSet := envCfg.ProxyToken != ""
 	return &systemEnvConfigResponse{
+		AccountIPLimit: envCfg.AccountIPLimit, IPAccountLimit: envCfg.IPAccountLimit, IPActiveLimit: envCfg.IPActiveLimit, NewIPCooldown: config.Duration(envCfg.NewIPCooldown),
 		CacheDir:                              envCfg.CacheDir,
 		StateDir:                              envCfg.StateDir,
 		LogDir:                                envCfg.LogDir,
