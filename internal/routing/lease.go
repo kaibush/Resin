@@ -28,6 +28,12 @@ type Lease struct {
 	GovernanceSupplyUntilNs     int64
 	GovernancePolicyRevision    string
 	GovernanceFollowPlatformTTL bool
+	DegradedUntilNs             int64
+	DegradedReason              string
+}
+
+func (lease Lease) allowDegradedReuse(cfg GovernanceRuntimeConfig, nowNs int64) bool {
+	return !cfg.StrictFailClosed && lease.DegradedUntilNs > nowNs
 }
 
 // LeaseTable manages per-account sticky leases for a single platform.
@@ -134,6 +140,8 @@ func (t *LeaseTable) takeExpiredAccount(nowNs int64) (string, bool) {
 
 // IPLoadStats tracks the number of active leases per egress IP.
 type IPLoadStats struct {
+	loadChanges         atomic.Uint64
+	historicalCapacity  capacitySample
 	counts              *xsync.Map[netip.Addr, *atomic.Int64]
 	reservations        *xsync.Map[netip.Addr, *atomic.Int64]
 	global              *IPLoadStats
@@ -238,6 +246,7 @@ func (s *IPLoadStats) Inc(ip netip.Addr) {
 	ip = ip.Unmap()
 	ctr, _ := s.counts.LoadOrStore(ip, new(atomic.Int64))
 	ctr.Add(1)
+	s.loadChanges.Add(1)
 	if s.global != nil {
 		s.global.Inc(ip)
 	}
@@ -251,6 +260,7 @@ func (s *IPLoadStats) Dec(ip netip.Addr) {
 	ip = ip.Unmap()
 	if ctr, ok := s.counts.Load(ip); ok {
 		ctr.Add(-1)
+		s.loadChanges.Add(1)
 		if s.global != nil {
 			s.global.Dec(ip)
 		}
@@ -301,6 +311,7 @@ func (s *IPLoadStats) Reserve(ip netip.Addr) {
 	}
 	ctr, _ := s.reservations.LoadOrStore(ip.Unmap(), new(atomic.Int64))
 	ctr.Add(1)
+	s.loadChanges.Add(1)
 }
 
 func (s *IPLoadStats) Unreserve(ip netip.Addr) {
@@ -309,6 +320,7 @@ func (s *IPLoadStats) Unreserve(ip netip.Addr) {
 	}
 	if ctr, ok := s.reservations.Load(ip.Unmap()); ok {
 		ctr.Add(-1)
+		s.loadChanges.Add(1)
 	}
 }
 

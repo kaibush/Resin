@@ -98,6 +98,9 @@ func loadRuntimeConfig(engine *state.StateEngine, envCfg *config.EnvConfig) *con
 			config.MaxProbeTimeout,
 		)
 	}
+	if envCfg != nil {
+		config.ApplyMissingGovernanceSettings(runtimeCfg, []byte(raw), envCfg)
+	}
 	return runtimeCfg
 }
 

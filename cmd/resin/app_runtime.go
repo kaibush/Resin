@@ -157,6 +157,25 @@ func (a *resinApp) initTopologyRuntime(engine *state.StateEngine) (*netutil.Retr
 		IPAccountLimit:  a.envCfg.IPAccountLimit,
 		IPActiveLimit:   a.envCfg.IPActiveLimit,
 		NewIPCooldown:   a.envCfg.NewIPCooldown,
+		GovernanceConfig: func() routing.GovernanceRuntimeConfig {
+			cfg := runtimeConfigSnapshot(a.runtimeCfg)
+			return routing.GovernanceRuntimeConfig{
+				AccountIPLimit:             cfg.AccountMaxHistoricalIPs,
+				IPAccountLimit:             cfg.IPMaxHistoricalAccounts,
+				IPActiveLimit:              cfg.IPMaxActiveAccounts,
+				NewIPCooldown:              time.Duration(cfg.IPNewBindingCooldown),
+				StrictFailClosed:           cfg.IPGovernanceStrictFailClosed,
+				AccountIPAvoidTTL:          time.Duration(cfg.AccountIPAvoidTTL),
+				AccountRotationNewIPMax:    cfg.AccountRotationNewIPMax,
+				ProtectVirginIPsOnRotation: cfg.ProtectVirginIPsOnRotation,
+				AutoQuarantineMode:         cfg.IPAutoQuarantineMode,
+				AnomalyWindow:              time.Duration(cfg.IPAnomalyWindow),
+				QuarantineWeightThreshold:  cfg.IPQuarantineWeightThreshold,
+				AutoQuarantineTTL:          time.Duration(cfg.IPAutoQuarantineTTL),
+				AutoQuarantineMaxPercent:   cfg.IPAutoQuarantineMaxPercent,
+			}
+		},
+		GovernanceStore: engine,
 		SaveIPExposure:  engine.SaveIPExposure,
 		ReleaseStore:    engine,
 		SaveStickyIP:    engine.SaveStickyIP,
@@ -281,6 +300,16 @@ func (a *resinApp) bootstrapFromPersistence(engine *state.StateEngine) error {
 		return fmt.Errorf("load IP exposures: %w", err)
 	}
 	router.RestoreIPExposures(exposures)
+	nowNs := time.Now().UnixNano()
+	if err := engine.WalkAccountIPExclusions(nowNs, router.RestoreAccountIPExclusion); err != nil {
+		return fmt.Errorf("load account IP exclusions: %w", err)
+	}
+	if err := engine.WalkIPQuarantines(nowNs, router.RestoreIPQuarantine); err != nil {
+		return fmt.Errorf("load IP quarantines: %w", err)
+	}
+	if err := engine.WalkAccountEmergencyNewIPs(nowNs-int64(24*time.Hour), router.RestoreAccountEmergencyNewIP); err != nil {
+		return fmt.Errorf("load account emergency new IPs: %w", err)
+	}
 	if err := engine.WalkIPLeaseReleases(router.RestoreLeaseReleaseCutoff, router.RestoreLeaseReassignment); err != nil {
 		return fmt.Errorf("load IP lease releases: %w", err)
 	}

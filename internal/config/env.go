@@ -15,10 +15,19 @@ import (
 
 // EnvConfig holds all environment-variable-driven settings (not hot-updatable).
 type EnvConfig struct {
-	AccountIPLimit int
-	IPAccountLimit int
-	IPActiveLimit  int
-	NewIPCooldown  time.Duration
+	AccountIPLimit               int
+	IPAccountLimit               int
+	IPActiveLimit                int
+	NewIPCooldown                time.Duration
+	IPGovernanceStrictFailClosed bool
+	AccountIPAvoidTTL            time.Duration
+	AccountRotationNewIPMax      int
+	ProtectVirginIPsOnRotation   bool
+	IPAutoQuarantineMode         string
+	IPAnomalyWindow              time.Duration
+	IPQuarantineWeightThreshold  int
+	IPAutoQuarantineTTL          time.Duration
+	IPAutoQuarantineMaxPercent   int
 	// Directories
 	CacheDir string
 	StateDir string
@@ -93,11 +102,41 @@ func LoadEnvConfig() (*EnvConfig, error) {
 	cfg.IPAccountLimit = envInt("RESIN_IP_MAX_HISTORICAL_ACCOUNTS", 100, &errs)
 	cfg.IPActiveLimit = envInt("RESIN_IP_MAX_ACTIVE_ACCOUNTS", 10, &errs)
 	cfg.NewIPCooldown = envDuration("RESIN_IP_NEW_BINDING_COOLDOWN", 24*time.Hour, &errs)
+	cfg.IPGovernanceStrictFailClosed = envBool("RESIN_IP_GOVERNANCE_STRICT_FAIL_CLOSED", false, &errs)
+	cfg.AccountIPAvoidTTL = envDuration("RESIN_ACCOUNT_IP_AVOID_TTL", 48*time.Hour, &errs)
+	cfg.AccountRotationNewIPMax = envInt("RESIN_ACCOUNT_ROTATION_NEW_IP_MAX", 2, &errs)
+	cfg.ProtectVirginIPsOnRotation = envBool("RESIN_PROTECT_VIRGIN_IPS_ON_ROTATION", true, &errs)
+	cfg.IPAutoQuarantineMode = strings.TrimSpace(strings.ToLower(envStr("RESIN_IP_AUTO_QUARANTINE_MODE", "audit")))
+	cfg.IPAnomalyWindow = envDuration("RESIN_IP_ANOMALY_WINDOW", 24*time.Hour, &errs)
+	cfg.IPQuarantineWeightThreshold = envInt("RESIN_IP_QUARANTINE_WEIGHT_THRESHOLD", 3, &errs)
+	cfg.IPAutoQuarantineTTL = envDuration("RESIN_IP_AUTO_QUARANTINE_TTL", 48*time.Hour, &errs)
+	cfg.IPAutoQuarantineMaxPercent = envInt("RESIN_IP_AUTO_QUARANTINE_MAX_PERCENT", 2, &errs)
 	validatePositive("RESIN_ACCOUNT_MAX_HISTORICAL_IPS", cfg.AccountIPLimit, &errs)
 	validatePositive("RESIN_IP_MAX_HISTORICAL_ACCOUNTS", cfg.IPAccountLimit, &errs)
 	validatePositive("RESIN_IP_MAX_ACTIVE_ACCOUNTS", cfg.IPActiveLimit, &errs)
 	if cfg.NewIPCooldown <= 0 {
 		errs = append(errs, "RESIN_IP_NEW_BINDING_COOLDOWN must be positive")
+	}
+	if cfg.AccountIPAvoidTTL < 5*time.Minute || cfg.AccountIPAvoidTTL > 720*time.Hour {
+		errs = append(errs, "RESIN_ACCOUNT_IP_AVOID_TTL must be between 5m and 720h")
+	}
+	if cfg.AccountRotationNewIPMax < 0 || cfg.AccountRotationNewIPMax > 20 {
+		errs = append(errs, "RESIN_ACCOUNT_ROTATION_NEW_IP_MAX must be between 0 and 20")
+	}
+	if cfg.IPAutoQuarantineMode != "off" && cfg.IPAutoQuarantineMode != "audit" && cfg.IPAutoQuarantineMode != "enforce" {
+		errs = append(errs, "RESIN_IP_AUTO_QUARANTINE_MODE must be off, audit, or enforce")
+	}
+	if cfg.IPAnomalyWindow < time.Hour || cfg.IPAnomalyWindow > 168*time.Hour {
+		errs = append(errs, "RESIN_IP_ANOMALY_WINDOW must be between 1h and 168h")
+	}
+	if cfg.IPQuarantineWeightThreshold < 2 || cfg.IPQuarantineWeightThreshold > 20 {
+		errs = append(errs, "RESIN_IP_QUARANTINE_WEIGHT_THRESHOLD must be between 2 and 20")
+	}
+	if cfg.IPAutoQuarantineTTL < time.Hour || cfg.IPAutoQuarantineTTL > 336*time.Hour {
+		errs = append(errs, "RESIN_IP_AUTO_QUARANTINE_TTL must be between 1h and 336h")
+	}
+	if cfg.IPAutoQuarantineMaxPercent < 1 || cfg.IPAutoQuarantineMaxPercent > 10 {
+		errs = append(errs, "RESIN_IP_AUTO_QUARANTINE_MAX_PERCENT must be between 1 and 10")
 	}
 
 	// --- Directories ---
@@ -348,6 +387,19 @@ func envInt(key string, defaultVal int, errs *[]string) int {
 		return defaultVal
 	}
 	return n
+}
+
+func envBool(key string, defaultVal bool, errs *[]string) bool {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return defaultVal
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		*errs = append(*errs, fmt.Sprintf("%s: invalid boolean %q", key, v))
+		return defaultVal
+	}
+	return b
 }
 
 func envDuration(key string, defaultVal time.Duration, errs *[]string) time.Duration {

@@ -1,9 +1,55 @@
 package state
 
 import (
-	"github.com/Resinat/Resin/internal/model"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/netip"
 	"testing"
+
+	"github.com/Resinat/Resin/internal/model"
 )
+
+func TestEmergencyExposureTransactionAndRestart(test *testing.T) {
+	stateDir, cacheDir := test.TempDir(), test.TempDir()
+	engine, closer, err := PersistenceBootstrap(stateDir, cacheDir)
+	if err != nil {
+		test.Fatal(err)
+	}
+	entry := model.AccountEmergencyNewIP{AccountHash: sha256.Sum256([]byte("alice")), EgressIP: netip.MustParseAddr("192.0.2.10"), CreatedAtNs: 123}
+	if _, err := engine.StateRepo.db.Exec(`CREATE TRIGGER reject_emergency BEFORE INSERT ON account_emergency_new_ips BEGIN SELECT RAISE(ABORT, 'injected failure'); END`); err != nil {
+		test.Fatal(err)
+	}
+	if err := engine.SaveAccountEmergencyNewIP(entry); err == nil {
+		test.Fatal("injected failure ignored")
+	}
+	if rows, err := engine.LoadIPExposures(); err != nil || len(rows) != 0 {
+		test.Fatalf("partial commit: %+v %v", rows, err)
+	}
+	if _, err := engine.StateRepo.db.Exec("DROP TRIGGER reject_emergency"); err != nil {
+		test.Fatal(err)
+	}
+	for range 2 {
+		if err := engine.SaveAccountEmergencyNewIP(entry); err != nil {
+			test.Fatal(err)
+		}
+	}
+	if err := closer.Close(); err != nil {
+		test.Fatal(err)
+	}
+	engine, closer, err = PersistenceBootstrap(stateDir, cacheDir)
+	if err != nil {
+		test.Fatal(err)
+	}
+	defer closer.Close()
+	var records []model.AccountEmergencyNewIP
+	if err := engine.WalkAccountEmergencyNewIPs(0, func(record model.AccountEmergencyNewIP) { records = append(records, record) }); err != nil || len(records) != 1 || records[0] != entry {
+		test.Fatalf("emergency records after restart: %+v %v", records, err)
+	}
+	want := model.IPHistory{EgressIP: entry.EgressIP.String(), AccountHash: hex.EncodeToString(entry.AccountHash[:]), FirstSeenNs: entry.CreatedAtNs}
+	if rows, err := engine.LoadIPExposures(); err != nil || len(rows) != 1 || rows[0] != want {
+		test.Fatalf("exposure after restart: %+v %v", rows, err)
+	}
+}
 
 func TestExposureLedgerSurvivesPolicyResetAndRestart(t *testing.T) {
 	stateDir, cacheDir := t.TempDir(), t.TempDir()

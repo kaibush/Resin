@@ -76,24 +76,39 @@ export type PlatformLeaseSortBy = "account" | "expiry" | "last_accessed";
 export type SortOrder = "asc" | "desc";
 
 export type PlatformIPHistory = {
-	 exposure_accounts: number;
+  exposure_accounts: number;
   egress_ip: string;
   historical_accounts: number;
   recorded_accounts: number;
   active_accounts: number;
   node_count: number;
   threshold_status: "disabled" | "unlimited" | "below" | "reached" | "blocked";
+  exposure_alert?: boolean;
+  remaining_historical_accounts?: number;
+  remaining_exposure_capacity?: number;
+  quarantined?: boolean;
+  quarantine_mode?: string;
+  quarantine_until?: string;
+  recent_anomaly_weight?: number;
+  audit_quarantine_suggested?: boolean;
 };
 
 export type IPHistoryEdit = Pick<PlatformIPHistory, "egress_ip" | "historical_accounts">;
 
 export type IPHistoryPage = PageResponse<PlatformIPHistory> & {
   summary: {
-	 exposure_protection: boolean;
-	 account_historical_ip_limit: number;
-	 ip_historical_account_limit: number;
-	 ip_active_account_limit: number;
-	 blocked_ips: number;
+    exposure_alert_percent?: number;
+    exposure_alert_ips?: number;
+    exposure_protection: boolean;
+    account_historical_ip_limit: number;
+    ip_historical_account_limit: number;
+    ip_active_account_limit: number;
+    blocked_ips: number;
+    quarantined_ips?: number;
+    suggested_quarantine_ips?: number;
+    auto_quarantine_suspended?: boolean;
+    degraded_allocations_24h?: number;
+    strict_fail_closed?: boolean;
     available_ips: number;
     used_ips: number;
     unused_ips: number;
@@ -108,9 +123,42 @@ export type ListIPHistoryInput = {
   limit: number;
   offset: number;
   egress_ip: string;
-  status: "" | "unused" | "reached";
+  status: "" | "unused" | "reached" | "exposure_alert" | "blocked" | "quarantined" | "suggested_quarantine";
   sort_by: "historical_accounts" | "active_accounts" | "egress_ip";
   sort_order: SortOrder;
+};
+
+export type RotateAccountLeaseResult = {
+  platform_id: string;
+  account: string;
+  released_leases: number;
+  previous_ip: string;
+  excluded_ips: string[];
+  avoid_until: string;
+  historical_candidates_remaining: number;
+  can_allocate_new_ip: boolean;
+  strict_fail_closed: boolean;
+  would_degrade_next_route: boolean;
+  ip_quarantine_triggered: boolean;
+  quarantined_ips: string[];
+  auto_quarantine_suspended: boolean;
+};
+
+export type AccountExclusionItem = {
+  egress_ip: string;
+  reason: string;
+  created_at: string;
+  expires_at: string;
+};
+
+export type AccountIPGovernance = {
+  account: string;
+  historical_ip_count: number;
+  account_ip_limit: number;
+  emergency_new_ip_used_24h: number;
+  emergency_new_ip_max_24h: number;
+  next_proactive_new_ip_at?: string;
+  active_exclusions: AccountExclusionItem[];
 };
 
 export type ListPlatformLeasesInput = {

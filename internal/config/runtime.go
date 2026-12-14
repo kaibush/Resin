@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -21,6 +22,23 @@ const (
 // RuntimeConfig holds all hot-updatable global settings.
 // These are persisted in the database and served via GET /system/config.
 type RuntimeConfig struct {
+	IPExposureAlertPercent int `json:"ip_exposure_alert_percent"`
+
+	// IP exposure governance & rotation
+	AccountMaxHistoricalIPs      int      `json:"account_max_historical_ips"`
+	IPMaxHistoricalAccounts      int      `json:"ip_max_historical_accounts"`
+	IPMaxActiveAccounts          int      `json:"ip_max_active_accounts"`
+	IPNewBindingCooldown         Duration `json:"ip_new_binding_cooldown"`
+	IPGovernanceStrictFailClosed bool     `json:"ip_governance_strict_fail_closed"`
+	AccountIPAvoidTTL            Duration `json:"account_ip_avoid_ttl"`
+	AccountRotationNewIPMax      int      `json:"account_rotation_new_ip_max"`
+	ProtectVirginIPsOnRotation   bool     `json:"protect_virgin_ips_on_rotation"`
+	IPAutoQuarantineMode         string   `json:"ip_auto_quarantine_mode"`
+	IPAnomalyWindow              Duration `json:"ip_anomaly_window"`
+	IPQuarantineWeightThreshold  int      `json:"ip_quarantine_weight_threshold"`
+	IPAutoQuarantineTTL          Duration `json:"ip_auto_quarantine_ttl"`
+	IPAutoQuarantineMaxPercent   int      `json:"ip_auto_quarantine_max_percent"`
+
 	// Request log
 	RequestLogEnabled                  bool `json:"request_log_enabled"`
 	ReverseProxyLogDetailEnabled       bool `json:"reverse_proxy_log_detail_enabled"`
@@ -55,6 +73,20 @@ type RuntimeConfig struct {
 // values specified in DESIGN.md §运行时全局设置项.
 func NewDefaultRuntimeConfig() *RuntimeConfig {
 	return &RuntimeConfig{
+		AccountMaxHistoricalIPs:      150,
+		IPMaxHistoricalAccounts:      100,
+		IPMaxActiveAccounts:          10,
+		IPNewBindingCooldown:         Duration(24 * time.Hour),
+		IPGovernanceStrictFailClosed: false,
+		AccountIPAvoidTTL:            Duration(48 * time.Hour),
+		AccountRotationNewIPMax:      2,
+		ProtectVirginIPsOnRotation:   true,
+		IPAutoQuarantineMode:         "audit",
+		IPAnomalyWindow:              Duration(24 * time.Hour),
+		IPQuarantineWeightThreshold:  3,
+		IPAutoQuarantineTTL:          Duration(48 * time.Hour),
+		IPAutoQuarantineMaxPercent:   2,
+
 		RequestLogEnabled:                  true,
 		ReverseProxyLogDetailEnabled:       false,
 		ReverseProxyLogReqHeadersMaxBytes:  4096,
@@ -111,4 +143,61 @@ func ApplyMissingProbeSettings(cfg *RuntimeConfig, rawJSON []byte, concurrency i
 		cfg.ProbeTimeout = Duration(timeout)
 	}
 	return clamped
+}
+
+// ApplyMissingGovernanceSettings fills IP exposure governance and rotation
+// settings from EnvConfig only when the persisted JSON does not already
+// contain those keys. Explicit saved values are left unchanged.
+func ApplyMissingGovernanceSettings(cfg *RuntimeConfig, rawJSON []byte, envCfg *EnvConfig) {
+	if cfg == nil || envCfg == nil {
+		return
+	}
+	present := map[string]json.RawMessage{}
+	if len(bytes.TrimSpace(rawJSON)) > 0 {
+		if err := json.Unmarshal(rawJSON, &present); err != nil {
+			return
+		}
+	}
+	if _, ok := present["account_max_historical_ips"]; !ok && envCfg.AccountIPLimit > 0 {
+		cfg.AccountMaxHistoricalIPs = envCfg.AccountIPLimit
+	}
+	if _, ok := present["ip_max_historical_accounts"]; !ok && envCfg.IPAccountLimit > 0 {
+		cfg.IPMaxHistoricalAccounts = envCfg.IPAccountLimit
+	}
+	if _, ok := present["ip_max_active_accounts"]; !ok && envCfg.IPActiveLimit > 0 {
+		cfg.IPMaxActiveAccounts = envCfg.IPActiveLimit
+	}
+	if _, ok := present["ip_new_binding_cooldown"]; !ok && envCfg.NewIPCooldown > 0 {
+		cfg.IPNewBindingCooldown = Duration(envCfg.NewIPCooldown)
+	}
+	if _, ok := present["ip_governance_strict_fail_closed"]; !ok {
+		cfg.IPGovernanceStrictFailClosed = envCfg.IPGovernanceStrictFailClosed
+	}
+	if _, ok := present["account_ip_avoid_ttl"]; !ok && envCfg.AccountIPAvoidTTL > 0 {
+		cfg.AccountIPAvoidTTL = Duration(envCfg.AccountIPAvoidTTL)
+	}
+	if _, ok := present["account_rotation_new_ip_max"]; !ok && envCfg.AccountRotationNewIPMax >= 0 {
+		cfg.AccountRotationNewIPMax = envCfg.AccountRotationNewIPMax
+	}
+	if _, ok := present["protect_virgin_ips_on_rotation"]; !ok {
+		cfg.ProtectVirginIPsOnRotation = envCfg.ProtectVirginIPsOnRotation
+	}
+	if _, ok := present["ip_auto_quarantine_mode"]; !ok {
+		mode := strings.TrimSpace(strings.ToLower(envCfg.IPAutoQuarantineMode))
+		if mode == "off" || mode == "audit" || mode == "enforce" {
+			cfg.IPAutoQuarantineMode = mode
+		}
+	}
+	if _, ok := present["ip_anomaly_window"]; !ok && envCfg.IPAnomalyWindow > 0 {
+		cfg.IPAnomalyWindow = Duration(envCfg.IPAnomalyWindow)
+	}
+	if _, ok := present["ip_quarantine_weight_threshold"]; !ok && envCfg.IPQuarantineWeightThreshold > 0 {
+		cfg.IPQuarantineWeightThreshold = envCfg.IPQuarantineWeightThreshold
+	}
+	if _, ok := present["ip_auto_quarantine_ttl"]; !ok && envCfg.IPAutoQuarantineTTL > 0 {
+		cfg.IPAutoQuarantineTTL = Duration(envCfg.IPAutoQuarantineTTL)
+	}
+	if _, ok := present["ip_auto_quarantine_max_percent"]; !ok && envCfg.IPAutoQuarantineMaxPercent > 0 {
+		cfg.IPAutoQuarantineMaxPercent = envCfg.IPAutoQuarantineMaxPercent
+	}
 }

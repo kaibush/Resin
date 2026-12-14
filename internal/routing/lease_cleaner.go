@@ -17,6 +17,7 @@ type LeaseCleaner struct {
 	wg          sync.WaitGroup
 	minInterval time.Duration
 	jitterRange time.Duration
+	lastGovCleanNs int64
 
 	// test hook: called at the beginning of each sweep.
 	sweepHook func()
@@ -55,6 +56,10 @@ func (c *LeaseCleaner) sweep() {
 
 	now := time.Now()
 	nowNs := now.UnixNano()
+	if nowNs-c.lastGovCleanNs >= int64(10*time.Minute) {
+		c.lastGovCleanNs = nowNs
+		c.router.CleanupGovernanceState(nowNs)
+	}
 
 	type platformState struct {
 		platID string

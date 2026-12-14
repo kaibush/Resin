@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/netip"
+	"time"
 
 	"github.com/Resinat/Resin/internal/model"
 	"github.com/Resinat/Resin/internal/node"
@@ -94,6 +95,9 @@ func (r *Router) selectStickyIPRoute(plat *platform.Platform, stats *IPLoadStats
 		}
 		entry, ok = r.pool.GetEntry(h)
 		if !ok || !plat.View().Contains(h) || !entry.IsHealthy() || entry.GetEgressIP().Unmap() != ip {
+			return nil, false
+		}
+		if r.isManuallyQuarantined(ip, time.Now().UnixNano()) {
 			return nil, false
 		}
 		return entry, true

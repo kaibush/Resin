@@ -16,6 +16,20 @@ import { getEnvConfig, patchSystemConfig, getSystemConfig, getDefaultSystemConfi
 import type { RuntimeConfig, RuntimeConfigPatch } from "./types";
 
 type RuntimeConfigForm = {
+  ip_exposure_alert_percent: string;
+  account_max_historical_ips: string;
+  ip_max_historical_accounts: string;
+  ip_max_active_accounts: string;
+  ip_new_binding_cooldown: string;
+  ip_governance_strict_fail_closed: boolean;
+  account_ip_avoid_ttl: string;
+  account_rotation_new_ip_max: string;
+  protect_virgin_ips_on_rotation: boolean;
+  ip_auto_quarantine_mode: string;
+  ip_anomaly_window: string;
+  ip_quarantine_weight_threshold: string;
+  ip_auto_quarantine_ttl: string;
+  ip_auto_quarantine_max_percent: string;
   request_log_enabled: boolean;
   reverse_proxy_log_detail_enabled: boolean;
   reverse_proxy_log_req_headers_max_bytes: string;
@@ -38,6 +52,20 @@ type RuntimeConfigForm = {
 };
 
 const EDITABLE_FIELDS: Array<keyof RuntimeConfig> = [
+  "ip_exposure_alert_percent",
+  "account_max_historical_ips",
+  "ip_max_historical_accounts",
+  "ip_max_active_accounts",
+  "ip_new_binding_cooldown",
+  "ip_governance_strict_fail_closed",
+  "account_ip_avoid_ttl",
+  "account_rotation_new_ip_max",
+  "protect_virgin_ips_on_rotation",
+  "ip_auto_quarantine_mode",
+  "ip_anomaly_window",
+  "ip_quarantine_weight_threshold",
+  "ip_auto_quarantine_ttl",
+  "ip_auto_quarantine_max_percent",
   "request_log_enabled",
   "reverse_proxy_log_detail_enabled",
   "reverse_proxy_log_req_headers_max_bytes",
@@ -60,6 +88,20 @@ const EDITABLE_FIELDS: Array<keyof RuntimeConfig> = [
 ];
 
 const FIELD_LABELS: Record<keyof RuntimeConfig, string> = {
+  ip_exposure_alert_percent: "IP 暴露预警百分比",
+  account_max_historical_ips: "单账号累计历史 IP 上限 D(a)",
+  ip_max_historical_accounts: "单 IP 累计历史账号上限 H(i)",
+  ip_max_active_accounts: "单 IP 活跃租约上限 C(i)",
+  ip_new_binding_cooldown: "主动新增 IP 冷却时长",
+  ip_governance_strict_fail_closed: "严格 Fail-Closed 拦截",
+  account_ip_avoid_ttl: "账号轮换排除有效期",
+  account_rotation_new_ip_max: "单账号 24h 应急新增 IP 上限",
+  protect_virgin_ips_on_rotation: "轮换优先温热安全出口",
+  ip_auto_quarantine_mode: "IP 自动隔离模式",
+  ip_anomaly_window: "IP 异常权重滑动窗口",
+  ip_quarantine_weight_threshold: "IP 隔离权重阈值",
+  ip_auto_quarantine_ttl: "自动软隔离时长",
+  ip_auto_quarantine_max_percent: "自动隔离池占比熔断上限 (%)",
   request_log_enabled: "启用请求日志",
   reverse_proxy_log_detail_enabled: "记录详细反代日志",
   reverse_proxy_log_req_headers_max_bytes: "请求头最大字节数",
@@ -100,6 +142,20 @@ const EMPTY_ACCOUNT_BEHAVIOR_LABELS: Record<string, string> = {
 
 function configToForm(config: RuntimeConfig): RuntimeConfigForm {
   return {
+    ip_exposure_alert_percent: String(config.ip_exposure_alert_percent),
+    account_max_historical_ips: String(config.account_max_historical_ips),
+    ip_max_historical_accounts: String(config.ip_max_historical_accounts),
+    ip_max_active_accounts: String(config.ip_max_active_accounts),
+    ip_new_binding_cooldown: config.ip_new_binding_cooldown,
+    ip_governance_strict_fail_closed: config.ip_governance_strict_fail_closed,
+    account_ip_avoid_ttl: config.account_ip_avoid_ttl,
+    account_rotation_new_ip_max: String(config.account_rotation_new_ip_max),
+    protect_virgin_ips_on_rotation: config.protect_virgin_ips_on_rotation,
+    ip_auto_quarantine_mode: config.ip_auto_quarantine_mode,
+    ip_anomaly_window: config.ip_anomaly_window,
+    ip_quarantine_weight_threshold: String(config.ip_quarantine_weight_threshold),
+    ip_auto_quarantine_ttl: config.ip_auto_quarantine_ttl,
+    ip_auto_quarantine_max_percent: String(config.ip_auto_quarantine_max_percent),
     request_log_enabled: config.request_log_enabled,
     reverse_proxy_log_detail_enabled: config.reverse_proxy_log_detail_enabled,
     reverse_proxy_log_req_headers_max_bytes: String(config.reverse_proxy_log_req_headers_max_bytes),
@@ -173,6 +229,20 @@ function parseForm(form: RuntimeConfigForm): RuntimeConfig {
   }
 
   return {
+    ip_exposure_alert_percent: parseNonNegativeInt("IP 暴露预警百分比", form.ip_exposure_alert_percent),
+    account_max_historical_ips: parseNonNegativeInt("单账号累计历史 IP 上限 D(a)", form.account_max_historical_ips),
+    ip_max_historical_accounts: parseNonNegativeInt("单 IP 累计历史账号上限 H(i)", form.ip_max_historical_accounts),
+    ip_max_active_accounts: parseNonNegativeInt("单 IP 活跃租约上限 C(i)", form.ip_max_active_accounts),
+    ip_new_binding_cooldown: parseDurationField("主动新增 IP 冷却时长", form.ip_new_binding_cooldown),
+    ip_governance_strict_fail_closed: form.ip_governance_strict_fail_closed,
+    account_ip_avoid_ttl: parseDurationField("账号轮换排除有效期", form.account_ip_avoid_ttl),
+    account_rotation_new_ip_max: parseNonNegativeInt("单账号 24h 应急新增 IP 上限", form.account_rotation_new_ip_max),
+    protect_virgin_ips_on_rotation: form.protect_virgin_ips_on_rotation,
+    ip_auto_quarantine_mode: form.ip_auto_quarantine_mode.trim() || "audit",
+    ip_anomaly_window: parseDurationField("IP 异常权重滑动窗口", form.ip_anomaly_window),
+    ip_quarantine_weight_threshold: parseNonNegativeInt("IP 隔离权重阈值", form.ip_quarantine_weight_threshold),
+    ip_auto_quarantine_ttl: parseDurationField("自动软隔离时长", form.ip_auto_quarantine_ttl),
+    ip_auto_quarantine_max_percent: parseNonNegativeInt("自动隔离池占比熔断上限 (%)", form.ip_auto_quarantine_max_percent),
     request_log_enabled: form.request_log_enabled,
     reverse_proxy_log_detail_enabled: form.reverse_proxy_log_detail_enabled,
     reverse_proxy_log_req_headers_max_bytes: parseNonNegativeInt(
@@ -770,6 +840,235 @@ export function SystemConfigPage() {
                     />
                   </div>
 
+                </div>
+              </section>
+
+              <section className="syscfg-section">
+                <h4>{t("IP 暴露治理与轮换策略")}</h4>
+                <div className="form-grid">
+                  <div className="field-group">
+                    <div style={{ display: "flex", alignItems: "center" }}>
+                      <label className="field-label" htmlFor="sys-acct-max-ips" style={{ margin: 0 }}>
+                        {t("单账号累计历史 IP 上限 D(a)")}
+                      </label>
+                      {renderRestoreButton("account_max_historical_ips")}
+                    </div>
+                    <Input
+                      id="sys-acct-max-ips"
+                      type="number"
+                      min={1}
+                      max={10000}
+                      value={form.account_max_historical_ips}
+                      onChange={(event) => setFormField("account_max_historical_ips", event.target.value)}
+                    />
+                  </div>
+
+                  <div className="field-group">
+                    <div style={{ display: "flex", alignItems: "center" }}>
+                      <label className="field-label" htmlFor="sys-ip-max-accts" style={{ margin: 0 }}>
+                        {t("单 IP 累计历史账号上限 H(i)")}
+                      </label>
+                      {renderRestoreButton("ip_max_historical_accounts")}
+                    </div>
+                    <Input
+                      id="sys-ip-max-accts"
+                      type="number"
+                      min={1}
+                      max={10000}
+                      value={form.ip_max_historical_accounts}
+                      onChange={(event) => setFormField("ip_max_historical_accounts", event.target.value)}
+                    />
+                  </div>
+
+                  <div className="field-group">
+                    <div style={{ display: "flex", alignItems: "center" }}>
+                      <label className="field-label" htmlFor="sys-ip-max-active" style={{ margin: 0 }}>
+                        {t("单 IP 活跃租约上限 C(i)")}
+                      </label>
+                      {renderRestoreButton("ip_max_active_accounts")}
+                    </div>
+                    <Input
+                      id="sys-ip-max-active"
+                      type="number"
+                      min={1}
+                      max={1000}
+                      value={form.ip_max_active_accounts}
+                      onChange={(event) => setFormField("ip_max_active_accounts", event.target.value)}
+                    />
+                  </div>
+
+                  <div className="field-group">
+                    <div style={{ display: "flex", alignItems: "center" }}>
+                      <label className="field-label" htmlFor="sys-new-ip-cooldown" style={{ margin: 0 }}>
+                        {t("主动新增 IP 冷却时长")}
+                      </label>
+                      {renderRestoreButton("ip_new_binding_cooldown")}
+                    </div>
+                    <Input
+                      id="sys-new-ip-cooldown"
+                      value={form.ip_new_binding_cooldown}
+                      onChange={(event) => setFormField("ip_new_binding_cooldown", event.target.value)}
+                    />
+                  </div>
+
+                  <div className="field-group">
+                    <div style={{ display: "flex", alignItems: "center" }}>
+                      <label className="field-label" htmlFor="sys-avoid-ttl" style={{ margin: 0 }}>
+                        {t("账号轮换排除有效期")}
+                      </label>
+                      {renderRestoreButton("account_ip_avoid_ttl")}
+                    </div>
+                    <Input
+                      id="sys-avoid-ttl"
+                      value={form.account_ip_avoid_ttl}
+                      onChange={(event) => setFormField("account_ip_avoid_ttl", event.target.value)}
+                    />
+                  </div>
+
+                  <div className="field-group">
+                    <div style={{ display: "flex", alignItems: "center" }}>
+                      <label className="field-label" htmlFor="sys-rot-new-max" style={{ margin: 0 }}>
+                        {t("单账号 24h 应急新增 IP 上限")}
+                      </label>
+                      {renderRestoreButton("account_rotation_new_ip_max")}
+                    </div>
+                    <Input
+                      id="sys-rot-new-max"
+                      type="number"
+                      min={0}
+                      max={20}
+                      value={form.account_rotation_new_ip_max}
+                      onChange={(event) => setFormField("account_rotation_new_ip_max", event.target.value)}
+                    />
+                  </div>
+
+                  <div className="field-group">
+                    <div style={{ display: "flex", alignItems: "center" }}>
+                      <label className="field-label" htmlFor="sys-quarantine-mode" style={{ margin: 0 }}>
+                        {t("IP 自动隔离模式")}
+                      </label>
+                      {renderRestoreButton("ip_auto_quarantine_mode")}
+                    </div>
+                    <select
+                      id="sys-quarantine-mode"
+                      className="input"
+                      value={form.ip_auto_quarantine_mode}
+                      onChange={(event) => setFormField("ip_auto_quarantine_mode", event.target.value)}
+                    >
+                      <option value="off">off（关闭）</option>
+                      <option value="audit">audit（仅观测建议）</option>
+                      <option value="enforce">enforce（自动软隔离）</option>
+                    </select>
+                  </div>
+
+                  <div className="field-group">
+                    <div style={{ display: "flex", alignItems: "center" }}>
+                      <label className="field-label" htmlFor="sys-anomaly-window" style={{ margin: 0 }}>
+                        {t("IP 异常权重滑动窗口")}
+                      </label>
+                      {renderRestoreButton("ip_anomaly_window")}
+                    </div>
+                    <Input
+                      id="sys-anomaly-window"
+                      value={form.ip_anomaly_window}
+                      onChange={(event) => setFormField("ip_anomaly_window", event.target.value)}
+                    />
+                  </div>
+
+                  <div className="field-group">
+                    <div style={{ display: "flex", alignItems: "center" }}>
+                      <label className="field-label" htmlFor="sys-quarantine-weight" style={{ margin: 0 }}>
+                        {t("IP 隔离权重阈值")}
+                      </label>
+                      {renderRestoreButton("ip_quarantine_weight_threshold")}
+                    </div>
+                    <Input
+                      id="sys-quarantine-weight"
+                      type="number"
+                      min={2}
+                      max={20}
+                      value={form.ip_quarantine_weight_threshold}
+                      onChange={(event) => setFormField("ip_quarantine_weight_threshold", event.target.value)}
+                    />
+                  </div>
+
+                  <div className="field-group">
+                    <div style={{ display: "flex", alignItems: "center" }}>
+                      <label className="field-label" htmlFor="sys-quarantine-ttl" style={{ margin: 0 }}>
+                        {t("自动软隔离时长")}
+                      </label>
+                      {renderRestoreButton("ip_auto_quarantine_ttl")}
+                    </div>
+                    <Input
+                      id="sys-quarantine-ttl"
+                      value={form.ip_auto_quarantine_ttl}
+                      onChange={(event) => setFormField("ip_auto_quarantine_ttl", event.target.value)}
+                    />
+                  </div>
+
+                  <div className="field-group">
+                    <div style={{ display: "flex", alignItems: "center" }}>
+                      <label className="field-label" htmlFor="sys-quarantine-max-pct" style={{ margin: 0 }}>
+                        {t("自动隔离池占比熔断上限 (%)")}
+                      </label>
+                      {renderRestoreButton("ip_auto_quarantine_max_percent")}
+                    </div>
+                    <Input
+                      id="sys-quarantine-max-pct"
+                      type="number"
+                      min={1}
+                      max={10}
+                      value={form.ip_auto_quarantine_max_percent}
+                      onChange={(event) => setFormField("ip_auto_quarantine_max_percent", event.target.value)}
+                    />
+                  </div>
+
+                  <div className="field-group">
+                    <div style={{ display: "flex", alignItems: "center" }}>
+                      <label className="field-label" htmlFor="sys-exposure-alert-pct" style={{ margin: 0 }}>
+                        {t("IP 暴露预警百分比")}
+                      </label>
+                      {renderRestoreButton("ip_exposure_alert_percent")}
+                    </div>
+                    <Input
+                      id="sys-exposure-alert-pct"
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={form.ip_exposure_alert_percent}
+                      onChange={(event) => setFormField("ip_exposure_alert_percent", event.target.value)}
+                    />
+                  </div>
+
+                  <div className="field-group">
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                      <span className="field-label" style={{ margin: 0 }}>
+                        {t("轮换优先温热安全出口")}
+                      </span>
+                      <Switch
+                        checked={form.protect_virgin_ips_on_rotation}
+                        onChange={(event) => setFormField("protect_virgin_ips_on_rotation", event.target.checked)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="field-group">
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                      <span className="field-label" style={{ margin: 0 }}>
+                        {t("严格 Fail-Closed 拦截")}
+                      </span>
+                      <Switch
+                        checked={form.ip_governance_strict_fail_closed}
+                        onChange={(event) => {
+                          const checked = event.target.checked;
+                          if (checked && !window.confirm("开启严格 Fail-Closed 后，无合规出口 IP 的账号将直接返回 503，可能阻断 OAuth token 刷新。确定开启吗？")) {
+                            return;
+                          }
+                          setFormField("ip_governance_strict_fail_closed", checked);
+                        }}
+                      />
+                    </div>
+                  </div>
                 </div>
               </section>
             </Card>

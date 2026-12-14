@@ -73,6 +73,20 @@ type ControlPlaneService struct {
 
 // runtimeConfigAllowedFields is the set of JSON field names that can be patched.
 var runtimeConfigAllowedFields = map[string]bool{
+	"ip_exposure_alert_percent":                true,
+	"account_max_historical_ips":               true,
+	"ip_max_historical_accounts":               true,
+	"ip_max_active_accounts":                   true,
+	"ip_new_binding_cooldown":                  true,
+	"ip_governance_strict_fail_closed":         true,
+	"account_ip_avoid_ttl":                     true,
+	"account_rotation_new_ip_max":              true,
+	"protect_virgin_ips_on_rotation":           true,
+	"ip_auto_quarantine_mode":                  true,
+	"ip_anomaly_window":                        true,
+	"ip_quarantine_weight_threshold":           true,
+	"ip_auto_quarantine_ttl":                   true,
+	"ip_auto_quarantine_max_percent":           true,
 	"probe_failure_retry_enabled":              true,
 	"probe_concurrency":                        true,
 	"probe_timeout":                            true,
@@ -194,16 +208,76 @@ func (s *ControlPlaneService) PatchRuntimeConfig(patchJSON json.RawMessage) (*co
 	}
 
 	// 6. Atomic swap.
+	prevCfg := s.RuntimeCfg.Load()
 	s.RuntimeCfg.Store(newCfg)
 	s.configVersion = newVersion
 	if s.ProbeMgr != nil {
 		s.ProbeMgr.SetConcurrency(newCfg.ProbeConcurrency)
 	}
+	if s.Router != nil && governanceConfigChanged(prevCfg, newCfg) {
+		s.Router.InvalidateBalancePlans()
+	}
 
 	return newCfg, nil
 }
 
+func governanceConfigChanged(oldCfg, newCfg *config.RuntimeConfig) bool {
+	if oldCfg == nil || newCfg == nil {
+		return true
+	}
+	return oldCfg.AccountMaxHistoricalIPs != newCfg.AccountMaxHistoricalIPs ||
+		oldCfg.IPMaxHistoricalAccounts != newCfg.IPMaxHistoricalAccounts ||
+		oldCfg.IPMaxActiveAccounts != newCfg.IPMaxActiveAccounts ||
+		oldCfg.IPNewBindingCooldown != newCfg.IPNewBindingCooldown ||
+		oldCfg.IPGovernanceStrictFailClosed != newCfg.IPGovernanceStrictFailClosed ||
+		oldCfg.AccountIPAvoidTTL != newCfg.AccountIPAvoidTTL ||
+		oldCfg.AccountRotationNewIPMax != newCfg.AccountRotationNewIPMax ||
+		oldCfg.ProtectVirginIPsOnRotation != newCfg.ProtectVirginIPsOnRotation ||
+		oldCfg.IPAutoQuarantineMode != newCfg.IPAutoQuarantineMode ||
+		oldCfg.IPAnomalyWindow != newCfg.IPAnomalyWindow ||
+		oldCfg.IPQuarantineWeightThreshold != newCfg.IPQuarantineWeightThreshold ||
+		oldCfg.IPAutoQuarantineTTL != newCfg.IPAutoQuarantineTTL ||
+		oldCfg.IPAutoQuarantineMaxPercent != newCfg.IPAutoQuarantineMaxPercent
+}
+
 func validateRuntimeConfig(cfg *config.RuntimeConfig) *ServiceError {
+	if cfg.IPExposureAlertPercent < 0 || cfg.IPExposureAlertPercent > 100 {
+		return invalidArg("ip_exposure_alert_percent: must be between 0 and 100")
+	}
+	if cfg.AccountMaxHistoricalIPs < 1 || cfg.AccountMaxHistoricalIPs > 10000 {
+		return invalidArg("account_max_historical_ips: must be between 1 and 10000")
+	}
+	if cfg.IPMaxHistoricalAccounts < 1 || cfg.IPMaxHistoricalAccounts > 10000 {
+		return invalidArg("ip_max_historical_accounts: must be between 1 and 10000")
+	}
+	if cfg.IPMaxActiveAccounts < 1 || cfg.IPMaxActiveAccounts > 1000 {
+		return invalidArg("ip_max_active_accounts: must be between 1 and 1000")
+	}
+	if d := time.Duration(cfg.IPNewBindingCooldown); d < time.Minute || d > 720*time.Hour {
+		return invalidArg("ip_new_binding_cooldown: must be between 1m and 720h")
+	}
+	if d := time.Duration(cfg.AccountIPAvoidTTL); d < 5*time.Minute || d > 720*time.Hour {
+		return invalidArg("account_ip_avoid_ttl: must be between 5m and 720h")
+	}
+	if cfg.AccountRotationNewIPMax < 0 || cfg.AccountRotationNewIPMax > 20 {
+		return invalidArg("account_rotation_new_ip_max: must be between 0 and 20")
+	}
+	cfg.IPAutoQuarantineMode = strings.TrimSpace(strings.ToLower(cfg.IPAutoQuarantineMode))
+	if cfg.IPAutoQuarantineMode != "off" && cfg.IPAutoQuarantineMode != "audit" && cfg.IPAutoQuarantineMode != "enforce" {
+		return invalidArg("ip_auto_quarantine_mode: must be off, audit, or enforce")
+	}
+	if d := time.Duration(cfg.IPAnomalyWindow); d < time.Hour || d > 168*time.Hour {
+		return invalidArg("ip_anomaly_window: must be between 1h and 168h")
+	}
+	if cfg.IPQuarantineWeightThreshold < 2 || cfg.IPQuarantineWeightThreshold > 20 {
+		return invalidArg("ip_quarantine_weight_threshold: must be between 2 and 20")
+	}
+	if d := time.Duration(cfg.IPAutoQuarantineTTL); d < time.Hour || d > 336*time.Hour {
+		return invalidArg("ip_auto_quarantine_ttl: must be between 1h and 336h")
+	}
+	if cfg.IPAutoQuarantineMaxPercent < 1 || cfg.IPAutoQuarantineMaxPercent > 10 {
+		return invalidArg("ip_auto_quarantine_max_percent: must be between 1 and 10")
+	}
 	latencyURL := strings.TrimSpace(cfg.LatencyTestURL)
 	u, verr := parseHTTPAbsoluteURL("latency_test_url", latencyURL)
 	if verr != nil {

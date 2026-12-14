@@ -11,15 +11,30 @@ import (
 
 type IPHistoryEntry struct {
 	routing.IPHistoryLoad
-	ThresholdStatus string `json:"threshold_status"`
+	ThresholdStatus             string `json:"threshold_status"`
+	ExposureAlert               bool   `json:"exposure_alert"`
+	RemainingHistoricalAccounts *int   `json:"remaining_historical_accounts,omitempty"`
+	RemainingExposureCapacity   *int   `json:"remaining_exposure_capacity,omitempty"`
+	Quarantined                 bool   `json:"quarantined"`
+	QuarantineMode              string `json:"quarantine_mode,omitempty"`
+	QuarantineUntil             string `json:"quarantine_until,omitempty"`
+	RecentAnomalyWeight         int    `json:"recent_anomaly_weight"`
+	AuditQuarantineSuggested    bool   `json:"audit_quarantine_suggested"`
 }
 
 type IPHistorySummary struct {
+	ExposureAlertPercent     int  `json:"exposure_alert_percent"`
+	ExposureAlertIPs         int  `json:"exposure_alert_ips"`
 	ExposureProtection       bool `json:"exposure_protection"`
 	AccountHistoricalIPLimit int  `json:"account_historical_ip_limit"`
 	IPHistoricalAccountLimit int  `json:"ip_historical_account_limit"`
 	IPActiveAccountLimit     int  `json:"ip_active_account_limit"`
 	BlockedIPs               int  `json:"blocked_ips"`
+	QuarantinedIPs           int  `json:"quarantined_ips"`
+	SuggestedQuarantineIPs   int  `json:"suggested_quarantine_ips"`
+	AutoQuarantineSuspended  bool `json:"auto_quarantine_suspended"`
+	DegradedAllocations24h   int  `json:"degraded_allocations_24h"`
+	StrictFailClosed         bool `json:"strict_fail_closed"`
 	AvailableIPs             int  `json:"available_ips"`
 	UsedIPs                  int  `json:"used_ips"`
 	UnusedIPs                int  `json:"unused_ips"`
@@ -41,6 +56,16 @@ func (s *ControlPlaneService) GetIPHistory(platformID string) ([]IPHistoryEntry,
 	summary := IPHistorySummary{AvailableIPs: len(loads), Enabled: p.IPGovernanceEnabled, SoftLimit: p.IPGovernanceMaxAccountsPerIP}
 	summary.ExposureProtection = p.AllocationPolicy == platform.AllocationPolicyPreferIdleIP
 	summary.AccountHistoricalIPLimit, summary.IPHistoricalAccountLimit, summary.IPActiveAccountLimit = s.Router.ExposureLimits()
+	gcfg := s.Router.GovernanceConfig()
+	summary.StrictFailClosed = gcfg.StrictFailClosed
+	degraded24h, _, autoSuspended := s.Router.DegradedSummary24h()
+	summary.DegradedAllocations24h = degraded24h
+	summary.AutoQuarantineSuspended = autoSuspended
+	if s.RuntimeCfg != nil {
+		if cfg := s.RuntimeCfg.Load(); cfg != nil {
+			summary.ExposureAlertPercent = cfg.IPExposureAlertPercent
+		}
+	}
 	entries := make([]IPHistoryEntry, 0, len(loads))
 	for _, load := range loads {
 		status := "below"
@@ -61,11 +86,35 @@ func (s *ControlPlaneService) GetIPHistory(platformID string) ([]IPHistoryEntry,
 			status = "reached"
 			summary.ReachedIPs++
 		}
-		entries = append(entries, IPHistoryEntry{load, status})
-		if summary.ExposureProtection && load.ExposureAccounts > summary.IPHistoricalAccountLimit {
-			entries[len(entries)-1].ThresholdStatus = "blocked"
-			summary.BlockedIPs++
+		entry := IPHistoryEntry{IPHistoryLoad: load, ThresholdStatus: status}
+		if ip, err := netip.ParseAddr(load.EgressIP); err == nil {
+			gov := s.Router.IPGovernanceStatus(ip)
+			entry.Quarantined = gov.Quarantined
+			entry.QuarantineMode = gov.QuarantineMode
+			entry.QuarantineUntil = gov.QuarantineUntil
+			entry.RecentAnomalyWeight = gov.RecentAnomalyWeight
+			entry.AuditQuarantineSuggested = gov.AuditQuarantineSuggested
+			if gov.Quarantined {
+				summary.QuarantinedIPs++
+			}
+			if gov.AuditQuarantineSuggested {
+				summary.SuggestedQuarantineIPs++
+			}
 		}
+		if limit := summary.IPHistoricalAccountLimit; summary.ExposureProtection && limit > 0 {
+			remaining := max(0, limit-load.ExposureAccounts)
+			entry.RemainingHistoricalAccounts = &remaining
+			entry.RemainingExposureCapacity = &remaining
+			if load.ExposureAccounts > limit {
+				entry.ThresholdStatus = "blocked"
+				summary.BlockedIPs++
+			}
+			if percent := summary.ExposureAlertPercent; percent > 0 && load.ExposureAccounts*100 >= limit*percent {
+				entry.ExposureAlert = true
+				summary.ExposureAlertIPs++
+			}
+		}
+		entries = append(entries, entry)
 	}
 	return entries, summary, nil
 }

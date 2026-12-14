@@ -1,4 +1,18 @@
 export type RuntimeConfig = {
+  ip_exposure_alert_percent: number;
+  account_max_historical_ips: number;
+  ip_max_historical_accounts: number;
+  ip_max_active_accounts: number;
+  ip_new_binding_cooldown: string;
+  ip_governance_strict_fail_closed: boolean;
+  account_ip_avoid_ttl: string;
+  account_rotation_new_ip_max: number;
+  protect_virgin_ips_on_rotation: boolean;
+  ip_auto_quarantine_mode: string;
+  ip_anomaly_window: string;
+  ip_quarantine_weight_threshold: number;
+  ip_auto_quarantine_ttl: string;
+  ip_auto_quarantine_max_percent: number;
   request_log_enabled: boolean;
   reverse_proxy_log_detail_enabled: boolean;
   reverse_proxy_log_req_headers_max_bytes: number;

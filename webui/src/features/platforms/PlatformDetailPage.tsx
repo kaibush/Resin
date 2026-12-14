@@ -21,12 +21,15 @@ import { useI18n } from "../../i18n";
 import { formatApiErrorMessage } from "../../lib/error-message";
 import { formatDateTime, formatGoDuration, formatRelativeTime } from "../../lib/time";
 import {
+  clearAccountIPExclusions,
   clearAllPlatformLeases,
   deletePlatform,
   deletePlatformLease,
+  getAccountIPGovernance,
   getPlatform,
   listPlatformLeases,
   resetPlatform,
+  rotatePlatformLease,
   updatePlatform,
 } from "./api";
 import {
@@ -262,6 +265,57 @@ export function PlatformDetailPage() {
     },
   });
 
+  const [govAccount, setGovAccount] = useState<string | null>(null);
+
+  const accountGovQuery = useQuery({
+    queryKey: ["account-ip-governance", govAccount],
+    queryFn: () => getAccountIPGovernance(govAccount!),
+    enabled: Boolean(govAccount),
+  });
+
+  const rotateLeaseMutation = useMutation({
+    mutationFn: async (lease: PlatformLease) => {
+      if (!platform) throw new Error("平台不存在或已被删除");
+      return await rotatePlatformLease(platform.id, lease.account, {
+        exclude_current: true,
+        reason: "manual_rotate",
+      });
+    },
+    onSuccess: async (res) => {
+      if (platform) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["platform-monitor"] }),
+          queryClient.invalidateQueries({ queryKey: ["platform-leases", platform.id] }),
+          queryClient.invalidateQueries({ queryKey: ["account-ip-governance", res.account] }),
+        ]);
+      }
+      showToast(
+        "success",
+        t("已释放 {{account}} 租约并排除 {{ip}}（剩余历史候选 {{rem}}）", {
+          account: res.account,
+          ip: res.previous_ip || "-",
+          rem: res.historical_candidates_remaining,
+        }),
+      );
+    },
+    onError: (err) => {
+      showToast("error", formatApiErrorMessage(err, t));
+    },
+  });
+
+  const clearExclMutation = useMutation({
+    mutationFn: async (req: { account: string; egressIP?: string }) => {
+      await clearAccountIPExclusions(req.account, req.egressIP);
+    },
+    onSuccess: async (_, req) => {
+      await queryClient.invalidateQueries({ queryKey: ["account-ip-governance", req.account] });
+      showToast("success", t("已清除账号排除记录"));
+    },
+    onError: (err) => {
+      showToast("error", formatApiErrorMessage(err, t));
+    },
+  });
+
   const deleteMutation = useMutation({
     mutationFn: async () => {
       if (!platform) {
@@ -369,6 +423,23 @@ export function PlatformDetailPage() {
         const releasing = releaseLeaseMutation.isPending && releaseLeaseMutation.variables?.account === lease.account;
         return (
           <div className="lease-row-actions" onClick={(event) => event.stopPropagation()}>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => rotateLeaseMutation.mutate(lease)}
+              disabled={rotateLeaseMutation.isPending || releasing || clearLeasesMutation.isPending}
+              title={t("释放并换 IP")}
+            >
+              {t("释放并换 IP")}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setGovAccount(lease.account)}
+              title={t("查看账号 IP 治理详情")}
+            >
+              {t("治理")}
+            </Button>
             <Button
               variant="ghost"
               size="sm"
@@ -830,6 +901,54 @@ export function PlatformDetailPage() {
                     onPageChange={setLeasePage}
                     onPageSizeChange={changeLeasePageSize}
                   />
+                  {govAccount && (
+                    <Card className="callout" style={{ marginTop: 12 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%" }}>
+                        <strong>{t("账号 IP 治理详情")}: {govAccount}</strong>
+                        <Button variant="ghost" size="sm" onClick={() => setGovAccount(null)}>{t("关闭")}</Button>
+                      </div>
+                      {accountGovQuery.isPending ? (
+                        <p className="muted">{t("加载中...")}</p>
+                      ) : accountGovQuery.data ? (
+                        <div style={{ marginTop: 8, display: "grid", gap: 6 }}>
+                          <div>
+                            D(a): <strong>{accountGovQuery.data.historical_ip_count}</strong> / {accountGovQuery.data.account_ip_limit}
+                            {" · "}
+                            {t("24h 应急新增")}: <strong>{accountGovQuery.data.emergency_new_ip_used_24h}</strong> / {accountGovQuery.data.emergency_new_ip_max_24h}
+                            {accountGovQuery.data.next_proactive_new_ip_at ? ` · ${t("下次主动迁移")}: ${formatDateTime(accountGovQuery.data.next_proactive_new_ip_at)}` : ""}
+                          </div>
+                          <div>
+                            <span>{t("当前生效排除 IP")} ({accountGovQuery.data.active_exclusions.length}): </span>
+                            {accountGovQuery.data.active_exclusions.length > 0 && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={clearExclMutation.isPending}
+                                onClick={() => clearExclMutation.mutate({ account: govAccount })}
+                              >
+                                {t("清除全部排除")}
+                              </Button>
+                            )}
+                          </div>
+                          {accountGovQuery.data.active_exclusions.map((item) => (
+                            <div key={item.egress_ip} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                              <code>{item.egress_ip}</code>
+                              <Badge variant="muted">{item.reason}</Badge>
+                              <small className="muted">{t("过期")}: {formatDateTime(item.expires_at)}</small>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={clearExclMutation.isPending}
+                                onClick={() => clearExclMutation.mutate({ account: govAccount, egressIP: item.egress_ip })}
+                              >
+                                {t("移除")}
+                              </Button>
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+                    </Card>
+                  )}
                 </section>
               </div>
             ) : null}

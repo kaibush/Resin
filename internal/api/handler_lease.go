@@ -141,6 +141,22 @@ func HandleDeleteLease(cp *service.ControlPlaneService) http.HandlerFunc {
 			writeServiceError(w, err)
 			return
 		}
+		excludeCurrent, ok := parseStrictBoolQuery(w, r, "exclude_current")
+		if !ok {
+			return
+		}
+		if excludeCurrent != nil && *excludeCurrent {
+			reason := strings.TrimSpace(r.URL.Query().Get("reason"))
+			if _, err := cp.RotateAccountLease(platformID, account, service.RotateAccountLeaseInput{
+				ExcludeCurrent: true,
+				Reason:         reason,
+			}); err != nil {
+				writeServiceError(w, err)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if err := cp.DeleteLease(platformID, account); err != nil {
 			writeServiceError(w, err)
 			return

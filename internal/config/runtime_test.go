@@ -95,6 +95,20 @@ func TestRuntimeConfig_JSONFieldNames(t *testing.T) {
 
 	// Check that JSON keys match the DESIGN.md GET /system/config response
 	expectedKeys := []string{
+		"ip_exposure_alert_percent",
+		"account_max_historical_ips",
+		"ip_max_historical_accounts",
+		"ip_max_active_accounts",
+		"ip_new_binding_cooldown",
+		"ip_governance_strict_fail_closed",
+		"account_ip_avoid_ttl",
+		"account_rotation_new_ip_max",
+		"protect_virgin_ips_on_rotation",
+		"ip_auto_quarantine_mode",
+		"ip_anomaly_window",
+		"ip_quarantine_weight_threshold",
+		"ip_auto_quarantine_ttl",
+		"ip_auto_quarantine_max_percent",
 		"request_log_enabled",
 		"reverse_proxy_log_detail_enabled",
 		"reverse_proxy_log_req_headers_max_bytes",

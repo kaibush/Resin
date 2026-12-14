@@ -295,6 +295,9 @@ func (p *ForwardProxy) handleHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Copy end-to-end response headers and body.
 	lifecycle.addIngressBytes(copyEndToEndHeaders(w.Header(), resp.Header))
+	if hasRoute && route.DegradedReason != "" {
+		w.Header().Set("X-Resin-Degraded-Reason", route.DegradedReason)
+	}
 	w.WriteHeader(resp.StatusCode)
 	copiedBytes, copyErr := io.Copy(w, resp.Body)
 	lifecycle.addIngressBytes(copiedBytes)
@@ -381,7 +384,11 @@ func (p *ForwardProxy) handleCONNECT(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Write the raw CONNECT success line with proper reason phrase.
-	if _, err := clientBuf.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+	connectResp := "HTTP/1.1 200 Connection Established\r\n\r\n"
+	if prepare.route.DegradedReason != "" {
+		connectResp = "HTTP/1.1 200 Connection Established\r\nX-Resin-Degraded-Reason: " + prepare.route.DegradedReason + "\r\n\r\n"
+	}
+	if _, err := clientBuf.WriteString(connectResp); err != nil {
 		prepare.session.upstreamConn.Close()
 		clientConn.Close()
 		lifecycle.setProxyError(ErrUpstreamRequestFailed)

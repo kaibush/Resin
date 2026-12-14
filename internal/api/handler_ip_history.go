@@ -24,8 +24,8 @@ func HandleIPHistory(cp *service.ControlPlaneService) http.HandlerFunc {
 			return
 		}
 		status := r.URL.Query().Get("status")
-		if status != "" && status != "unused" && status != "reached" {
-			writeInvalidArgument(w, "status: must be unused or reached")
+		if status != "" && status != "unused" && status != "reached" && status != "exposure_alert" && status != "blocked" && status != "quarantined" && status != "suggested_quarantine" {
+			writeInvalidArgument(w, "status: must be unused, reached, exposure_alert, blocked, quarantined or suggested_quarantine")
 			return
 		}
 		entries, summary, err := cp.GetIPHistory(id)
@@ -37,6 +37,10 @@ func HandleIPHistory(cp *service.ControlPlaneService) http.HandlerFunc {
 		entries = slices.DeleteFunc(entries, func(e service.IPHistoryEntry) bool {
 			return (search != "" && !strings.Contains(e.EgressIP, search)) ||
 				(status == "unused" && e.HistoricalAccounts != 0) ||
+				(status == "exposure_alert" && !e.ExposureAlert) ||
+				(status == "blocked" && e.ThresholdStatus != "blocked") ||
+				(status == "quarantined" && !e.Quarantined) ||
+				(status == "suggested_quarantine" && !e.AuditQuarantineSuggested) ||
 				(status == "reached" && e.ThresholdStatus != "reached")
 		})
 		slices.SortFunc(entries, func(a, b service.IPHistoryEntry) int {

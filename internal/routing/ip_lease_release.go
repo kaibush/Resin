@@ -254,7 +254,9 @@ func (r *Router) exclusionsFor(platformID, account string) leaseExclusions {
 
 // Rank recorded exits by historical count, then by active load. A remembered
 // exit with no record remains a fallback. Failed exits are skipped for this request.
-func (r *Router) selectReassignmentRoute(plat *platform.Platform, stats *IPLoadStats, digest [sha256.Size]byte, preferredIP netip.Addr, target string, unavailableIPs map[netip.Addr]bool) (node.Hash, netip.Addr) {
+func (r *Router) selectReassignmentRoute(plat *platform.Platform, stats *IPLoadStats, account string, digest [sha256.Size]byte, preferredIP netip.Addr, target string, unavailableIPs map[netip.Addr]bool) (node.Hash, netip.Addr) {
+	gcfg := r.GovernanceConfig()
+	nowNs := time.Now().UnixNano()
 	byIP := stats.candidateNodes(plat.View(), r.pool)
 	type candidate struct {
 		ip              netip.Addr
@@ -263,7 +265,7 @@ func (r *Router) selectReassignmentRoute(plat *platform.Platform, stats *IPLoadS
 	}
 	var candidates []candidate
 	for ip := range byIP {
-		if !unavailableIPs[ip] && r.ipHistory.hasAccount(ip, digest) {
+		if !unavailableIPs[ip] && !r.isAccountExcluded(account, ip, nowNs) && r.isSafeIP(ip, gcfg, nowNs) && r.ipHistory.hasAccount(ip, digest) {
 			candidates = append(candidates, candidate{ip: ip})
 		}
 	}
@@ -280,16 +282,30 @@ func (r *Router) selectReassignmentRoute(plat *platform.Platform, stats *IPLoadS
 		})
 	}
 	for _, candidate := range candidates {
+		if candidate.activeLoad >= int64(gcfg.IPActiveLimit) {
+			continue
+		}
 		if h, _, ok := r.selectStickyIPRoute(plat, stats, candidate.ip, target); ok {
 			return h, candidate.ip
 		}
 		unavailableIPs[candidate.ip] = true
 	}
-	if len(byIP[preferredIP]) > 0 && !unavailableIPs[preferredIP] {
+	if len(byIP[preferredIP]) > 0 && !unavailableIPs[preferredIP] && !r.isAccountExcluded(account, preferredIP, nowNs) && r.isSafeIP(preferredIP, gcfg, nowNs) {
 		if h, _, ok := r.selectStickyIPRoute(plat, stats, preferredIP, target); ok {
 			return h, preferredIP
 		}
 		unavailableIPs[preferredIP] = true
+	}
+	if !gcfg.StrictFailClosed {
+		for _, candidate := range candidates {
+			if unavailableIPs[candidate.ip] || r.isManuallyQuarantined(candidate.ip, nowNs) {
+				continue
+			}
+			if h, _, ok := r.selectStickyIPRoute(plat, stats, candidate.ip, target); ok {
+				return h, candidate.ip
+			}
+			unavailableIPs[candidate.ip] = true
+		}
 	}
 	return node.Zero, netip.Addr{}
 }

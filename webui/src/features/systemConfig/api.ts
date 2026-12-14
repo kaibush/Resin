@@ -4,6 +4,20 @@ import type { EnvConfig, RuntimeConfig, RuntimeConfigPatch } from "./types";
 const path = "/api/v1/system/config";
 
 const DEFAULT_CONFIG: RuntimeConfig = {
+  ip_exposure_alert_percent: 0,
+  account_max_historical_ips: 150,
+  ip_max_historical_accounts: 100,
+  ip_max_active_accounts: 10,
+  ip_new_binding_cooldown: "24h0m0s",
+  ip_governance_strict_fail_closed: false,
+  account_ip_avoid_ttl: "48h0m0s",
+  account_rotation_new_ip_max: 2,
+  protect_virgin_ips_on_rotation: true,
+  ip_auto_quarantine_mode: "audit",
+  ip_anomaly_window: "24h0m0s",
+  ip_quarantine_weight_threshold: 3,
+  ip_auto_quarantine_ttl: "48h0m0s",
+  ip_auto_quarantine_max_percent: 2,
   request_log_enabled: true,
   reverse_proxy_log_detail_enabled: false,
   reverse_proxy_log_req_headers_max_bytes: 0,
@@ -46,6 +60,26 @@ function normalizeRuntimeConfig(raw: Partial<RuntimeConfig> | null | undefined):
   }
 
   return {
+    ip_exposure_alert_percent: asNumber(raw.ip_exposure_alert_percent, DEFAULT_CONFIG.ip_exposure_alert_percent),
+    account_max_historical_ips: asNumber(raw.account_max_historical_ips, DEFAULT_CONFIG.account_max_historical_ips),
+    ip_max_historical_accounts: asNumber(raw.ip_max_historical_accounts, DEFAULT_CONFIG.ip_max_historical_accounts),
+    ip_max_active_accounts: asNumber(raw.ip_max_active_accounts, DEFAULT_CONFIG.ip_max_active_accounts),
+    ip_new_binding_cooldown: asString(raw.ip_new_binding_cooldown, DEFAULT_CONFIG.ip_new_binding_cooldown),
+    ip_governance_strict_fail_closed: Boolean(raw.ip_governance_strict_fail_closed),
+    account_ip_avoid_ttl: asString(raw.account_ip_avoid_ttl, DEFAULT_CONFIG.account_ip_avoid_ttl),
+    account_rotation_new_ip_max: asNumber(raw.account_rotation_new_ip_max, DEFAULT_CONFIG.account_rotation_new_ip_max),
+    protect_virgin_ips_on_rotation: raw.protect_virgin_ips_on_rotation ?? DEFAULT_CONFIG.protect_virgin_ips_on_rotation,
+    ip_auto_quarantine_mode: asString(raw.ip_auto_quarantine_mode, DEFAULT_CONFIG.ip_auto_quarantine_mode),
+    ip_anomaly_window: asString(raw.ip_anomaly_window, DEFAULT_CONFIG.ip_anomaly_window),
+    ip_quarantine_weight_threshold: asNumber(
+      raw.ip_quarantine_weight_threshold,
+      DEFAULT_CONFIG.ip_quarantine_weight_threshold,
+    ),
+    ip_auto_quarantine_ttl: asString(raw.ip_auto_quarantine_ttl, DEFAULT_CONFIG.ip_auto_quarantine_ttl),
+    ip_auto_quarantine_max_percent: asNumber(
+      raw.ip_auto_quarantine_max_percent,
+      DEFAULT_CONFIG.ip_auto_quarantine_max_percent,
+    ),
     request_log_enabled: Boolean(raw.request_log_enabled),
     reverse_proxy_log_detail_enabled: Boolean(raw.reverse_proxy_log_detail_enabled),
     reverse_proxy_log_req_headers_max_bytes: asNumber(

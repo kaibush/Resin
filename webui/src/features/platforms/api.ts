@@ -200,3 +200,48 @@ export async function clearAllPlatformLeases(id: string): Promise<void> {
     method: "DELETE",
   });
 }
+
+export async function rotatePlatformLease(
+  id: string,
+  account: string,
+  body: { exclude_current?: boolean; exclude_ips?: string[]; reason?: string; avoid_ttl_seconds?: number },
+): Promise<import("./types").RotateAccountLeaseResult> {
+  return await apiRequest<import("./types").RotateAccountLeaseResult>(
+    `${basePath}/${id}/leases/${encodeURIComponent(account)}/rotate`,
+    {
+      method: "POST",
+      body,
+    },
+  );
+}
+
+export async function quarantineIPs(body: {
+  egress_ips: string[];
+  reason?: string;
+  ttl_seconds?: number;
+  release_leases?: boolean;
+}): Promise<{ quarantined_ips: string[]; released_leases: number }> {
+  return await apiRequest<{ quarantined_ips: string[]; released_leases: number }>("/api/v1/ip-quarantines", {
+    method: "POST",
+    body,
+  });
+}
+
+export async function unquarantineIP(ip: string): Promise<void> {
+  await apiRequest<void>(`/api/v1/ip-quarantines/${encodeURIComponent(ip)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function getAccountIPGovernance(account: string): Promise<import("./types").AccountIPGovernance> {
+  return await apiRequest<import("./types").AccountIPGovernance>(
+    `/api/v1/accounts/${encodeURIComponent(account)}/ip-governance`,
+  );
+}
+
+export async function clearAccountIPExclusions(account: string, egressIP?: string): Promise<void> {
+  const query = egressIP ? `?egress_ip=${encodeURIComponent(egressIP)}` : "";
+  await apiRequest<void>(`/api/v1/accounts/${encodeURIComponent(account)}/ip-exclusions${query}`, {
+    method: "DELETE",
+  });
+}

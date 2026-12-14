@@ -44,6 +44,15 @@ type Router struct {
 	globalIPStats        *IPLoadStats
 	ipHistory            *ipHistory
 	exposures            *ipExposures
+	accountExclusions    *accountExclusions
+	ipQuarantines        *ipQuarantines
+	emergencyNewIPs      *emergencyNewIPs
+	anomalyTracker       *anomalyTracker
+	degradedTracker      *degradedTracker
+	governanceStore      IPGovernanceStore
+	quarantineWriteMu    sync.Mutex
+	governanceCfgFn      func() GovernanceRuntimeConfig
+	staticGovernanceCfg  GovernanceRuntimeConfig
 	allocationMu         sync.Mutex // serializes short cross-platform IP reservations
 	authorities          func() []string
 	p2cWindow            func() time.Duration
@@ -52,20 +61,22 @@ type Router struct {
 }
 
 type RouterConfig struct {
-	AccountIPLimit  int
-	IPAccountLimit  int
-	IPActiveLimit   int
-	NewIPCooldown   time.Duration
-	SaveIPExposure  func(model.IPHistory) error
-	ReleaseStore    IPLeaseReleaseStore
-	SaveStickyIP    func(model.StickyIP) error
-	SaveIPHistory   func([]model.IPHistory) error
-	DeleteIPHistory func(string) error
-	PrepareRoute    func(*platform.Platform, node.Hash) error
-	VerifyNode      func(*platform.Platform, node.Hash) error
-	Pool            PoolAccessor
-	Authorities     func() []string
-	P2CWindow       func() time.Duration
+	AccountIPLimit   int
+	IPAccountLimit   int
+	IPActiveLimit    int
+	NewIPCooldown    time.Duration
+	GovernanceConfig func() GovernanceRuntimeConfig
+	GovernanceStore  IPGovernanceStore
+	SaveIPExposure   func(model.IPHistory) error
+	ReleaseStore     IPLeaseReleaseStore
+	SaveStickyIP     func(model.StickyIP) error
+	SaveIPHistory    func([]model.IPHistory) error
+	DeleteIPHistory  func(string) error
+	PrepareRoute     func(*platform.Platform, node.Hash) error
+	VerifyNode       func(*platform.Platform, node.Hash) error
+	Pool             PoolAccessor
+	Authorities      func() []string
+	P2CWindow        func() time.Duration
 	// OnLeaseEvent is called synchronously; handlers must stay lightweight.
 	OnLeaseEvent LeaseEventFunc
 	// NodeTagResolver resolves a node hash to its display tag ("<Sub>/<Tag>").
@@ -74,6 +85,19 @@ type RouterConfig struct {
 }
 
 func NewRouter(cfg RouterConfig) *Router {
+	staticCfg := DefaultGovernanceRuntimeConfig()
+	if cfg.AccountIPLimit > 0 {
+		staticCfg.AccountIPLimit = cfg.AccountIPLimit
+	}
+	if cfg.IPAccountLimit > 0 {
+		staticCfg.IPAccountLimit = cfg.IPAccountLimit
+	}
+	if cfg.IPActiveLimit > 0 {
+		staticCfg.IPActiveLimit = cfg.IPActiveLimit
+	}
+	if cfg.NewIPCooldown > 0 {
+		staticCfg.NewIPCooldown = cfg.NewIPCooldown
+	}
 	r := &Router{
 		leaseReleaseCutoffs:  make(map[netip.Addr]int64),
 		pendingReassignments: xsync.NewMap[[sha256.Size]byte, leaseExclusions](),
@@ -85,6 +109,14 @@ func NewRouter(cfg RouterConfig) *Router {
 		pool:                 cfg.Pool,
 		states:               xsync.NewMap[string, *PlatformRoutingState](),
 		globalIPStats:        NewIPLoadStats(),
+		accountExclusions:    newAccountExclusions(),
+		ipQuarantines:        newIPQuarantines(),
+		emergencyNewIPs:      newEmergencyNewIPs(),
+		anomalyTracker:       newAnomalyTracker(),
+		degradedTracker:      newDegradedTracker(),
+		governanceStore:      cfg.GovernanceStore,
+		governanceCfgFn:      cfg.GovernanceConfig,
+		staticGovernanceCfg:  normalizeGovernanceConfig(staticCfg),
 		authorities:          cfg.Authorities,
 		p2cWindow:            cfg.P2CWindow,
 		onLeaseEvent:         cfg.OnLeaseEvent,
@@ -97,13 +129,14 @@ func NewRouter(cfg RouterConfig) *Router {
 }
 
 type RouteResult struct {
-	Governed     bool
-	PlatformID   string
-	PlatformName string
-	NodeHash     node.Hash
-	EgressIP     netip.Addr
-	NodeTag      string // display tag: "<Subscription>/<Tag>" (DESIGN.md §601)
-	LeaseCreated bool
+	Governed       bool
+	PlatformID     string
+	PlatformName   string
+	NodeHash       node.Hash
+	EgressIP       netip.Addr
+	NodeTag        string // display tag: "<Subscription>/<Tag>" (DESIGN.md §601)
+	LeaseCreated   bool
+	DegradedReason string
 }
 
 const livePickAttempts = 2 // first pick + one retry
@@ -186,7 +219,7 @@ func (r *Router) routeRandom(
 			return RouteResult{}, err
 		}
 	}
-	h, ip, err := r.selectLiveRandomRoute(plat, state.IPLoadStats, targetDomain, false, netip.Addr{}, nil)
+	h, ip, err := r.selectLiveRandomRoute(plat, state.IPLoadStats, targetDomain, false, netip.Addr{}, r.unavailableIPs("", nil))
 	if err != nil {
 		return RouteResult{}, err
 	}
@@ -214,9 +247,11 @@ func (r *Router) routeSticky(
 
 	state.Leases.Compute(account, func(current Lease, loaded bool) (Lease, xsync.ComputeOp) {
 		excluded := r.exclusionsFor(plat.ID, account)
+		gcfg := r.GovernanceConfig()
 		// Try remembered or recorded exits before warming a new node for a miss.
-		useCurrent := loaded && !current.IsExpired(time.Now()) && !excluded.excludes(current.EgressIP)
-		if useCurrent && r.shouldRebalanceLease(plat, state.IPLoadStats, current, account) {
+		inDegradedDebounce := loaded && current.allowDegradedReuse(gcfg, nowNs) && !r.isManuallyQuarantined(current.EgressIP, nowNs)
+		useCurrent := loaded && !current.IsExpired(time.Now()) && !excluded.excludes(current.EgressIP) && (inDegradedDebounce || (!r.isAccountExcluded(account, current.EgressIP, nowNs) && !r.isQuarantined(current.EgressIP, nowNs)))
+		if useCurrent && r.shouldRebalanceLease(plat, state.IPLoadStats, current, account, gcfg, nowNs) {
 			useCurrent = false
 		}
 		if r.prepareRoute != nil && (useCurrent || (!plat.StickyReuseIP && len(excluded) == 0)) {
@@ -269,8 +304,10 @@ func (r *Router) decideStickyLease(
 ) (Lease, xsync.ComputeOp, RouteResult, error) {
 	hadPreviousLease := loaded
 	invalidation := leaseInvalidationNone
+	gcfg := r.GovernanceConfig()
 
-	if loaded && excluded.excludes(current.EgressIP) {
+	inDegradedDebounce := loaded && current.allowDegradedReuse(gcfg, nowNs) && !r.isManuallyQuarantined(current.EgressIP, nowNs)
+	if loaded && (excluded.excludes(current.EgressIP) || (!inDegradedDebounce && (r.isAccountExcluded(account, current.EgressIP, nowNs) || r.isQuarantined(current.EgressIP, nowNs))) || r.isManuallyQuarantined(current.EgressIP, nowNs)) {
 		invalidation = leaseInvalidationRemove
 		loaded = false
 	}
@@ -278,7 +315,7 @@ func (r *Router) decideStickyLease(
 		invalidation = leaseInvalidationExpire
 		loaded = false
 	}
-	if loaded && r.shouldRebalanceLease(plat, state.IPLoadStats, current, account) {
+	if loaded && r.shouldRebalanceLease(plat, state.IPLoadStats, current, account, gcfg, nowNs) {
 		invalidation = leaseInvalidationRebalance
 		loaded = false
 	}
@@ -286,7 +323,7 @@ func (r *Router) decideStickyLease(
 	if loaded {
 		if newLease, hitResult, ok := r.tryLeaseHit(plat, account, current, nowNs); ok {
 			if plat.AllocationPolicy == platform.AllocationPolicyPreferIdleIP && !r.exposures.known(account, newLease.EgressIP) {
-				if !r.exposures.reserve(account, newLease.EgressIP) {
+				if !r.exposures.reserve(account, newLease.EgressIP, gcfg) {
 					return current, xsync.CancelOp, RouteResult{}, ErrIPExposureLimit
 				}
 				if err := r.exposures.record(account, newLease.EgressIP); err != nil {
@@ -305,7 +342,7 @@ func (r *Router) decideStickyLease(
 		}
 		if newLease, rotatedResult, ok := r.tryLeaseSameIPRotation(plat, account, current, targetDomain, nowNs); ok {
 			if plat.AllocationPolicy == platform.AllocationPolicyPreferIdleIP && !r.exposures.known(account, newLease.EgressIP) {
-				if !r.exposures.reserve(account, newLease.EgressIP) {
+				if !r.exposures.reserve(account, newLease.EgressIP, gcfg) {
 					return current, xsync.CancelOp, RouteResult{}, ErrIPExposureLimit
 				}
 				if err := r.exposures.record(account, newLease.EgressIP); err != nil {
@@ -350,12 +387,20 @@ func (r *Router) createOrAbortStickyLease(
 	invalidation leaseInvalidationReason,
 	excluded leaseExclusions,
 ) (Lease, xsync.ComputeOp, RouteResult, error) {
-	newLease, createdResult, err := r.createLease(plat, state, account, targetDomain, previous, excluded)
+	gcfg := r.GovernanceConfig()
+	newLease, createdResult, isEmergencyNew, err := r.createLease(plat, state, account, targetDomain, previous, excluded)
 	if err == nil && plat.AllocationPolicy == platform.AllocationPolicyPreferIdleIP {
-		err = r.exposures.record(account, newLease.EgressIP)
+		if isEmergencyNew {
+			err = r.commitEmergencyExposure(account, newLease)
+		} else {
+			err = r.exposures.record(account, newLease.EgressIP)
+		}
 		if err != nil {
 			r.releaseSelectionReservation(state.IPLoadStats, newLease.EgressIP, plat.IPGovernanceEnabled)
 		}
+	}
+	if err == nil && createdResult.DegradedReason != "" {
+		r.degradedTracker.record(createdResult.DegradedReason, newLease.CreatedAtNs)
 	}
 	if err == nil {
 		err = r.rememberStickyIP(plat, account, newLease.EgressIP, newLease.CreatedAtNs)
@@ -375,10 +420,12 @@ func (r *Router) createOrAbortStickyLease(
 	if err != nil {
 		// Balancing is optional maintenance. If selecting a replacement fails,
 		// retain a still-valid original lease instead of breaking its request.
-		if invalidation == leaseInvalidationRebalance && !newLease.EgressIP.IsValid() && r.exposures.canAdd(account, previous.EgressIP, false) && state.IPLoadStats.allocationLoad(previous.EgressIP) < int64(r.exposures.activeLimit) {
-			if kept, hit, ok := r.tryLeaseHit(plat, account, previous, time.Now().UnixNano()); ok {
+		nowNs := time.Now().UnixNano()
+		canRetain := r.isSafeIP(previous.EgressIP, gcfg, nowNs) && !r.isAccountExcluded(account, previous.EgressIP, nowNs) && r.exposures.canAdd(account, previous.EgressIP, gcfg, false) && state.IPLoadStats.allocationLoad(previous.EgressIP) < int64(gcfg.IPActiveLimit)
+		if invalidation == leaseInvalidationRebalance && previous.DegradedUntilNs == 0 && !newLease.EgressIP.IsValid() && canRetain {
+			if kept, hit, ok := r.tryLeaseHit(plat, account, previous, nowNs); ok {
 				r.allocationMu.Lock()
-				canKeep := state.IPLoadStats.allocationLoad(previous.EgressIP) < int64(r.exposures.activeLimit) && r.exposures.reserve(account, previous.EgressIP)
+				canKeep := state.IPLoadStats.allocationLoad(previous.EgressIP) < int64(gcfg.IPActiveLimit) && r.exposures.reserve(account, previous.EgressIP, gcfg)
 				if canKeep {
 					state.IPLoadStats.Inc(previous.EgressIP)
 				}
@@ -433,9 +480,10 @@ func (r *Router) tryLeaseHit(
 		EgressIP:   current.EgressIP,
 	})
 	return newLease, RouteResult{
-		NodeHash:     current.NodeHash,
-		EgressIP:     current.EgressIP,
-		LeaseCreated: false,
+		NodeHash:       current.NodeHash,
+		EgressIP:       current.EgressIP,
+		DegradedReason: current.DegradedReason,
+		LeaseCreated:   false,
 	}, true
 }
 
@@ -467,6 +515,9 @@ func (r *Router) tryLeaseSameIPRotation(
 			return Lease{}, RouteResult{}, false
 		}
 	}
+	if r.isManuallyQuarantined(current.EgressIP, time.Now().UnixNano()) {
+		return Lease{}, RouteResult{}, false
+	}
 	newLease := current
 	newLease.NodeHash = bestHash
 	newLease.LastAccessedNs = nowNs
@@ -478,9 +529,10 @@ func (r *Router) tryLeaseSameIPRotation(
 		EgressIP:   current.EgressIP,
 	})
 	return newLease, RouteResult{
-		NodeHash:     bestHash,
-		EgressIP:     current.EgressIP,
-		LeaseCreated: false,
+		NodeHash:       bestHash,
+		EgressIP:       current.EgressIP,
+		DegradedReason: current.DegradedReason,
+		LeaseCreated:   false,
 	}, true
 }
 
@@ -491,13 +543,17 @@ func (r *Router) createLease(
 	targetDomain string,
 	previous Lease,
 	excluded leaseExclusions,
-) (Lease, RouteResult, error) {
+) (Lease, RouteResult, bool, error) {
 	stats := state.IPLoadStats
 	retireIP := previous.EgressIP
 	var h node.Hash
 	var selectedIP netip.Addr
+	var degradedReason string
+	var isEmergencyNew bool
 	var unavailableIPs map[netip.Addr]bool
-	if len(excluded) > 0 {
+	if plat.AllocationPolicy != platform.AllocationPolicyPreferIdleIP {
+		unavailableIPs = r.unavailableIPs(account, excluded)
+	} else if len(excluded) > 0 {
 		unavailableIPs = make(map[netip.Addr]bool, len(excluded))
 		for _, entry := range excluded {
 			unavailableIPs[entry.EgressIP] = true
@@ -505,9 +561,9 @@ func (r *Router) createLease(
 	}
 	if plat.AllocationPolicy == platform.AllocationPolicyPreferIdleIP {
 		var err error
-		h, selectedIP, err = r.selectBalancedStickyRoute(plat, stats, account, targetDomain, previous, unavailableIPs)
+		h, selectedIP, degradedReason, isEmergencyNew, err = r.selectBalancedStickyRoute(plat, stats, account, targetDomain, previous, unavailableIPs)
 		if err != nil {
-			return Lease{}, RouteResult{}, err
+			return Lease{}, RouteResult{}, false, err
 		}
 		retireIP = netip.Addr{}
 	} else if plat.StickyReuseIP || len(excluded) > 0 {
@@ -523,9 +579,12 @@ func (r *Router) createLease(
 		var preferredIP netip.Addr
 		if plat.StickyReuseIP {
 			preferredIP = r.preferredStickyIP(account, previous)
+			if unavailableIPs[preferredIP] {
+				preferredIP = netip.Addr{}
+			}
 		}
 		if len(excluded) > 0 {
-			h, selectedIP = r.selectReassignmentRoute(plat, stats, excluded[0].AccountHash, preferredIP, targetDomain, unavailableIPs)
+			h, selectedIP = r.selectReassignmentRoute(plat, stats, account, excluded[0].AccountHash, preferredIP, targetDomain, unavailableIPs)
 		} else if reused, _, ok := r.selectStickyIPRoute(plat, stats, preferredIP, targetDomain); ok {
 			h, selectedIP = reused, preferredIP
 		}
@@ -533,10 +592,10 @@ func (r *Router) createLease(
 			view := plat.View()
 			revision := view.Revision()
 			if err := r.prepareRoute(plat, node.Zero); err != nil {
-				return Lease{}, RouteResult{}, err
+				return Lease{}, RouteResult{}, false, err
 			}
 			if current := plat.View(); len(excluded) > 0 && (current != view || current.Revision() != revision) {
-				h, selectedIP = r.selectReassignmentRoute(plat, stats, excluded[0].AccountHash, preferredIP, targetDomain, unavailableIPs)
+				h, selectedIP = r.selectReassignmentRoute(plat, stats, account, excluded[0].AccountHash, preferredIP, targetDomain, unavailableIPs)
 			}
 		}
 		if selectedIP.IsValid() {
@@ -547,7 +606,7 @@ func (r *Router) createLease(
 		var err error
 		h, selectedIP, err = r.selectLiveRandomRoute(plat, stats, targetDomain, true, retireIP, unavailableIPs)
 		if err != nil {
-			return Lease{}, RouteResult{}, err
+			return Lease{}, RouteResult{}, false, err
 		}
 	}
 	// Start a full TTL after potentially slow verification.
@@ -565,11 +624,16 @@ func (r *Router) createLease(
 		ExpiryNs:       now.Add(time.Duration(ttl)).UnixNano(),
 		LastAccessedNs: nowNs,
 	}
+	if degradedReason != "" {
+		lease.DegradedUntilNs = nowNs + int64(degradedLeaseDebounceWindow)
+		lease.DegradedReason = degradedReason
+	}
 	return lease, RouteResult{
-		NodeHash:     lease.NodeHash,
-		EgressIP:     lease.EgressIP,
-		LeaseCreated: true,
-	}, nil
+		NodeHash:       lease.NodeHash,
+		EgressIP:       lease.EgressIP,
+		LeaseCreated:   true,
+		DegradedReason: degradedReason,
+	}, isEmergencyNew, nil
 }
 
 func (r *Router) cleanupPreviousLease(
@@ -684,7 +748,7 @@ func (r *Router) selectLiveRandomRoute(
 				}
 			}
 			currentIP := entry.GetEgressIP().Unmap()
-			if !currentIP.IsValid() || (balanceIPs && (!plat.View().Contains(h) || currentIP != selectedIP)) || (r.verifyNode != nil && !entry.IsHealthy()) {
+			if !currentIP.IsValid() || r.isQuarantined(currentIP, time.Now().UnixNano()) || (balanceIPs && (!plat.View().Contains(h) || currentIP != selectedIP)) || (r.verifyNode != nil && !entry.IsHealthy()) {
 				if balanceIPs {
 					stats.InvalidateCandidateSnapshot()
 				}
@@ -806,7 +870,13 @@ func (r *Router) UpsertLease(ml model.Lease) error {
 	gate.RLock()
 	// Explicit lease inheritance must also respect an outstanding move.
 	excluded := r.exclusionsFor(platformID, account)
-	if r.governsPlatform(platformID) || len(excluded) > 0 {
+	parsedIP, _ := netip.ParseAddr(ml.EgressIP)
+	nowNs := time.Now().UnixNano()
+	isPreferIdle := false
+	if p, ok := r.pool.GetPlatform(platformID); ok && p != nil && p.AllocationPolicy == platform.AllocationPolicyPreferIdleIP {
+		isPreferIdle = true
+	}
+	if r.governsPlatform(platformID) || isPreferIdle || len(excluded) > 0 || (parsedIP.IsValid() && (r.isQuarantined(parsedIP, nowNs) || r.isAccountExcluded(account, parsedIP, nowNs))) {
 		gate.RUnlock()
 		p, ok := r.pool.GetPlatform(platformID)
 		if !ok {
@@ -888,6 +958,7 @@ func (r *Router) LeaseIPCount(ip netip.Addr) int64 {
 
 // RestoreLeases restores leases from persistence during bootstrap.
 func (r *Router) RestoreLeases(leases []model.Lease) {
+	nowNs := time.Now().UnixNano()
 	for _, ml := range leases {
 		h, err := node.ParseHex(ml.NodeHash)
 		if err != nil {
@@ -899,6 +970,9 @@ func (r *Router) RestoreLeases(leases []model.Lease) {
 		}
 
 		if cutoff, ok := r.leaseReleaseCutoffs[ip.Unmap()]; ok && ml.CreatedAtNs <= cutoff {
+			continue
+		}
+		if r.isQuarantined(ip, nowNs) || r.isAccountExcluded(ml.Account, ip, nowNs) {
 			continue
 		}
 

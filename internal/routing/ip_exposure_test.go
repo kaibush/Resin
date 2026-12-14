@@ -16,13 +16,14 @@ import (
 
 func TestExposureReservationsEnforceBothLimitsConcurrently(t *testing.T) {
 	h := newIPExposures(RouterConfig{AccountIPLimit: 2, IPAccountLimit: 2})
+	gcfg := GovernanceRuntimeConfig{AccountIPLimit: 2, IPAccountLimit: 2, IPActiveLimit: 10, NewIPCooldown: 24 * time.Hour}
 	var wg sync.WaitGroup
 	var accepted atomic.Int64
 	for i := 0; i < 64; i++ {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			if h.reserve("alice", netip.MustParseAddr(fmt.Sprintf("192.0.2.%d", i+1))) {
+			if h.reserve("alice", netip.MustParseAddr(fmt.Sprintf("192.0.2.%d", i+1)), gcfg) {
 				accepted.Add(1)
 			}
 		}(i)
@@ -40,7 +41,7 @@ func TestExposureReservationsEnforceBothLimitsConcurrently(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			if h.reserve(fmt.Sprint(i), ip) {
+			if h.reserve(fmt.Sprint(i), ip, gcfg) {
 				accepted.Add(1)
 			}
 		}(i)
@@ -59,10 +60,11 @@ func TestExposureReservationsEnforceBothLimitsConcurrently(t *testing.T) {
 
 func TestExposureSamePairDeduplicatesAndFailedSaveReleasesQuota(t *testing.T) {
 	h := newIPExposures(RouterConfig{AccountIPLimit: 1, IPAccountLimit: 1})
+	gcfg := GovernanceRuntimeConfig{AccountIPLimit: 1, IPAccountLimit: 1, IPActiveLimit: 10, NewIPCooldown: 24 * time.Hour}
 	ip := netip.MustParseAddr("192.0.2.1")
 	var wg sync.WaitGroup
 	for i := 0; i < 32; i++ {
-		if !h.reserve("alice", ip) {
+		if !h.reserve("alice", ip, gcfg) {
 			t.Fatal("same pair consumed extra quota")
 		}
 	}
@@ -79,11 +81,11 @@ func TestExposureSamePairDeduplicatesAndFailedSaveReleasesQuota(t *testing.T) {
 	if h.countAccount("alice") != 1 || h.countIP(ip) != 1 || len(h.pending) != 0 || h.ipReserved[ip] != 0 {
 		t.Fatal("same pair was counted more than once")
 	}
-	if h.reserve("bob", ip) || h.reserve("alice", netip.MustParseAddr("192.0.2.2")) {
+	if h.reserve("bob", ip, gcfg) || h.reserve("alice", netip.MustParseAddr("192.0.2.2"), gcfg) {
 		t.Fatal("hard historical limit exceeded")
 	}
 	h = newIPExposures(RouterConfig{AccountIPLimit: 1, IPAccountLimit: 1, SaveIPExposure: func(model.IPHistory) error { return errors.New("disk error") }})
-	if !h.reserve("alice", ip) || h.record("alice", ip) == nil {
+	if !h.reserve("alice", ip, gcfg) || h.record("alice", ip) == nil {
 		t.Fatal("failed save accepted")
 	}
 	if h.countIP(ip) != 0 || h.countAccount("alice") != 0 || len(h.pending) != 0 {
@@ -145,8 +147,9 @@ func TestReplacingNodesReusesRecordedExitsAndSurvivesReimport(t *testing.T) {
 func TestExposureCapBlocksUnsafeOriginalAndAccountExpansion(t *testing.T) {
 	r, p := historyTestRouter(t, "192.0.2.1", "192.0.2.2")
 	p.AllocationPolicy, p.StickyReuseIP = platform.AllocationPolicyPreferIdleIP, true
-	r.exposures.ipLimit = 2
-	r.exposures.accountLimit = 2
+	r.staticGovernanceCfg.IPAccountLimit = 2
+	r.staticGovernanceCfg.AccountIPLimit = 2
+	r.staticGovernanceCfg.StrictFailClosed = true
 	old := netip.MustParseAddr("192.0.2.1")
 	for _, account := range []string{"alice", "bob", "carol"} {
 		if err := r.ipHistory.record(account, old, nil); err != nil {
